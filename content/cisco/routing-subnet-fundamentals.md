@@ -211,10 +211,7 @@ ip route destination-network netmask exit-interface next-hop
 
 ##### Static routes specifying the next hop
 
-A static route that specifies only the next-hop IP address is a **recursive static route**. It's called recursive because the router needs multiple routing table lookups to forward a packet:
-
-1. A lookup to find the IP address of the next hop.
-2. A lookup to find which interface the next hop is connected to.
+A static route that specifies only the next-hop IP address is a **recursive static route**. It's called recursive because the router needs multiple routing table lookups to forward a packet.
 
 ```text
 R1# show ip route
@@ -234,7 +231,14 @@ In the static route `S     192.168.3.0/24 [1/0] via 192.168.12.2`:
 - `S` is the code for a static route.
 - `[1/0]` is the administrative distance (AD) and metric of the route, in that order.
 
-The static route alone doesn't tell R1 which interface to forward the packet out of. R1 performs a second lookup for the next-hop IP address, 192.168.12.2. The most specific (and only) matching route for 192.168.12.2 is the connected route to 192.168.12.0/24, which specifies the G0/0 interface. After two lookups, R1 knows the next-hop IP address and the exit interface.
+To forward a packet to PC3 (192.168.3.11), R1 does two lookups:
+
+1. R1 matches 192.168.3.11 to the static route. This gives R1 the next hop, 192.168.12.2, but not the exit interface.
+2. R1 looks up 192.168.12.2 and matches the connected route on G0/0.
+
+R1 then uses ARP to learn 192.168.12.2's MAC address and sends the frame out G0/0.
+
+The static route depends on that connected route. If G0/0 goes down, R1 removes the connected route, and then the static route.
 
 ##### Static routes specifying the exit interface
 
@@ -293,7 +297,7 @@ S     192.168.3.0/24 [1/0] via 192.168.12.2, GigabitEthernet0/0
 ```
 
 {{< admonition "Which type to use" tip >}}
-Recursive and fully specified static routes perform about the same. You can use either without a noticeable difference. Avoid directly connected static routes in general.
+Recursive and fully specified static routes perform about the same. You can use either without a noticeable difference. Cisco Express Forwarding (CEF) does the recursive lookups ahead of time, so the router doesn't repeat them for every packet. Avoid directly connected static routes in general.
 {{< /admonition >}}
 
 #### Configuring a default route

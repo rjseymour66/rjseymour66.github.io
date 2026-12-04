@@ -819,6 +819,44 @@ D 192.168.0.5/32 [90/386560] via 10.0.3.2, 00:00:17, FastEthernet1/1
 
 The 192.168.0.0/32 heading now lists 5 subnets. R1's own loopback stays a connected (`C`) route. The other four /32 routes are EIGRP (`D`) routes to the loopbacks on the other routers, which means those routers also advertise their loopbacks into EIGRP. R1 sends traffic for 192.168.0.2, 192.168.0.3, and 192.168.0.4 to 10.0.0.2 out Fa0/0. It sends traffic for 192.168.0.5 to 10.0.3.2 out Fa1/1. The loopback routes have higher metrics than the /24 routes because a loopback interface has a default delay of 5000 microseconds, and EIGRP adds that delay to the path's total delay.
 
+### View EIGRP neighbors
+
+Run `show ip eigrp neighbors` to list the routers that formed an EIGRP adjacency with this router. Use it to confirm that EIGRP is running between two routers before you check for missing routes. In this example, R1 has two neighbors: 10.0.0.2 on Fa0/0 and 10.0.3.2 on Fa1/1. These are the same next hops that appear in R1's EIGRP routes.
+
+```text
+R1#show ip eigrp neighbors
+IP-EIGRP neighbors for process 100
+H   Address         Interface      Hold Uptime    SRTT   RTO   Q   Seq
+                                   (sec)          (ms)        Cnt  Num
+0   10.0.0.2        Fa0/0          14   00:34:36  40     1000  0   75
+1   10.0.3.2        Fa1/1          13   00:34:06  40     1000  0   29
+```
+
+The columns show the following:
+
+- **H:** The handle, which numbers neighbors in the order the router learned them, starting at 0.
+- **Address:** The neighbor's IP address on the shared link.
+- **Interface:** The local interface that connects to the neighbor.
+- **Hold:** The seconds left before R1 declares the neighbor down. Each hello from the neighbor resets the timer.
+- **Uptime:** How long the adjacency has been up.
+- **SRTT:** The smooth round-trip time, in milliseconds. It's the average time the neighbor takes to acknowledge a reliable EIGRP packet.
+- **RTO:** The retransmission timeout, in milliseconds. R1 waits this long for an acknowledgment before it resends a reliable packet.
+- **Q Cnt:** The number of EIGRP packets waiting to be sent to the neighbor. A value that stays above 0 points to a problem on the link.
+- **Seq Num:** The sequence number of the last reliable packet that R1 received from the neighbor.
+
+### Make an interface passive in EIGRP
+
+Run `passive-interface <interface>` under the EIGRP process to stop EIGRP from sending hellos on an interface. A **passive interface** can't form an EIGRP adjacency, but EIGRP still advertises the interface's subnet if a `network` command matches it. Use it on interfaces where no EIGRP neighbors should exist, such as a loopback.
+
+```text
+R1(config)#router eigrp 100
+R1(config-router)#passive-interface loopback0
+R1(config-router)#passive-interface f1/1
+%DUAL-5-NBRCHANGE: IP-EIGRP 100: Neighbor 10.0.3.2 (FastEthernet1/1) is down: holding time expired
+```
+
+R1 stops exchanging hellos on Fa1/1, so its adjacency with 10.0.3.2 goes down when the hold timer expires.
+
 ## Discovery and troubleshooting
 
 ### Discover neighbors with CDP

@@ -5,7 +5,142 @@ weight = 200
 draft = false
 +++
 
-## Find configured interfaces
+## Basic device setup
+
+### Set the hostname and assign an interface IP address
+
+Run `hostname <name>` in global configuration mode to name the device. The prompt changes to the new name as soon as you press Enter. To assign an IP address, enter interface configuration mode and run `ip address <address> <mask>`. The **Method** column in `show ip interface brief` changes to `manual` for the configured interface. Router interfaces are shut down by default, so F0/0 stays `administratively down` until you run `no shutdown`.
+
+```text
+Router>enable
+Router#conf t
+Enter configuration commands, one per line.  End with CNTL/Z.
+Router(config)#hostname R2
+R2(config)#do sh ip int brief
+Interface              IP-Address      OK? Method Status                Protocol 
+FastEthernet0/0        unassigned      YES unset  administratively down down 
+FastEthernet0/1        unassigned      YES unset  administratively down down 
+Vlan1                  unassigned      YES unset  administratively down down
+R2(config)#int f0/0
+R2(config-if)#ip address 10.10.10.2 255.255.255.0
+R2(config-if)#
+R2#
+%SYS-5-CONFIG_I: Configured from console by console
+
+R2#sh ip int brief
+Interface              IP-Address      OK? Method Status                Protocol 
+FastEthernet0/0        10.10.10.2      YES manual administratively down down 
+FastEthernet0/1        unassigned      YES unset  administratively down down 
+Vlan1                  unassigned      YES unset  administratively down down
+```
+
+To enable the interface, run `no shutdown` in interface configuration mode. The router logs the link and line protocol state changes, and `show ip interface brief` shows the interface as `up`/`up`. This example shows the same step on R1.
+
+```text
+R1(config)#int f0/0
+R1(config-if)#no shutdown
+
+R1(config-if)#
+%LINK-5-CHANGED: Interface FastEthernet0/0, changed state to up
+
+%LINEPROTO-5-UPDOWN: Line protocol on Interface FastEthernet0/0, changed state to up
+
+R1(config-if)#do sh ip int brief
+Interface              IP-Address      OK? Method Status                Protocol 
+FastEthernet0/0        10.10.10.1      YES manual up                    up 
+FastEthernet0/1        unassigned      YES unset  administratively down down 
+Vlan1                  unassigned      YES unset  administratively down down
+```
+
+### Assign a management IP address to a switch
+
+A Layer 2 switch forwards frames without an IP address, but it needs one before you can manage it remotely, for example with Telnet or SSH. Assign the address to a **switch virtual interface (SVI)**, a logical Layer 3 interface for a VLAN. Every switch port is in VLAN 1 by default, so hosts on any port can reach the VLAN 1 SVI (`Vlan1`).
+
+Run `show vlan brief` to see which ports belong to each VLAN. In this output, all ports are in VLAN 1. Then run `show ip interface brief` to check the interfaces. The physical ports are `down`/`down`, which means they have no link. `Vlan1` is `administratively down`.
+
+```text
+Switch>enable
+Switch#conf t
+Enter configuration commands, one per line.  End with CNTL/Z.
+Switch(config)#hostname SW1
+SW1(config)#do sh vlan brief
+
+VLAN Name                             Status    Ports
+---- -------------------------------- --------- -------------------------------
+1    default                          active    Fa0/1, Fa0/2, Fa0/3, Fa0/4
+                                                Fa0/5, Fa0/6, Fa0/7, Fa0/8
+                                                Fa0/9, Fa0/10, Fa0/11, Fa0/12
+                                                Fa0/13, Fa0/14, Fa0/15, Fa0/16
+                                                Fa0/17, Fa0/18, Fa0/19, Fa0/20
+                                                Fa0/21, Fa0/22, Fa0/23, Fa0/24
+                                                Gig0/1, Gig0/2
+1002 fddi-default                     active    
+1003 token-ring-default               active    
+1004 fddinet-default                  active    
+1005 trnet-default                    active    
+SW1(config)#do sh ip int brief
+Interface              IP-Address      OK? Method Status                Protocol 
+FastEthernet0/1        unassigned      YES manual down                  down 
+...
+Vlan1                  unassigned      YES manual administratively down down
+```
+
+To assign the address, run `interface vlan 1`, then `ip address <address> <mask>`. To show only the SVI, pipe `show ip interface brief` to `include Vlan1`. The SVI has its address but stays `administratively down` until you run `no shutdown`. The log messages at the end show Fa0/1 and Fa0/2 coming up as devices connect to them.
+
+```text
+SW1(config)#int vlan1
+SW1(config-if)#ip address 10.10.10.10 255.255.255.0
+SW1(config-if)#
+SW1#
+%SYS-5-CONFIG_I: Configured from console by console
+
+SW1#sh ip int brief | include Vlan1
+Vlan1                  10.10.10.10     YES manual administratively down down
+```
+
+To enable the SVI, run `no shutdown` in interface configuration mode.
+
+```text
+SW1#conf t
+Enter configuration commands, one per line.  End with CNTL/Z.
+SW1(config)#int Vlan1
+SW1(config-if)#no shutdown
+```
+
+The switch also needs a default gateway to reply to management traffic from other subnets. Run `ip default-gateway <address>` in global configuration mode. In this example, the gateway is R2 at 10.10.10.2. To verify the setting, run `show running-config | include default-gateway`. The output shows the configured gateway address.
+
+```text
+SW1(config)#ip default-gateway 10.10.10.2
+SW1(config)#do sh running-config | include default-gateway
+ip default-gateway 10.10.10.2
+```
+
+### Configure a DNS server
+
+Run `ip name-server <ip-address>` in global configuration mode to set the DNS server that the router queries to resolve hostnames. With a DNS server configured, you can use hostnames instead of IP addresses in commands such as `ping` and `telnet`.
+
+```text
+R1(config)#ip name-server 10.10.10.10
+```
+
+Run `show hosts` to verify the configuration. The `Name servers are` line lists the configured DNS server. The table at the bottom lists cached hostname-to-address mappings and is empty until the router resolves a name.
+
+```text
+R1(config)#do show hosts
+Default Domain is not set
+Name/address lookup uses domain service
+Name servers are 10.10.10.10
+
+Codes: UN - unknown, EX - expired, OK - OK, ?? - revalidate
+       temp - temporary, perm - permanent
+       NA - Not Applicable None - Not defined
+
+Host                      Port  Flags      Age Type   Address(es)
+```
+
+## Interfaces
+
+### Find configured interfaces
 
 Run `show ip interface brief` to list each interface with its IP address and status in a single table. Use this command to check which interfaces have addresses and which are up. An interface with no IP address shows `unassigned` in the **IP-Address** column. An interface that's shut down shows `administratively down` in the **Status** column. The example uses the abbreviated form, `sh ip int brief`.
 
@@ -18,7 +153,7 @@ GigabitEthernet0/2     unassigned      YES unset  administratively down down
 Vlan1                  unassigned      YES unset  administratively down down
 ```
 
-## Find an interface MAC address
+### Find an interface MAC address
 
 Run `show interface <interface>` to display an interface's status and hardware details, including its MAC address. Find the line that begins with `Hardware is`. The value after `address is` is the MAC address the interface currently uses. The `bia` value in parentheses is the burned-in address, which the manufacturer assigned. The two values match unless someone configures a different MAC address on the interface.
 
@@ -29,7 +164,92 @@ GigabitEthernet0/0 is up, line protocol is up (connected)
 ...
 ```
 
-## View and clear the MAC address table
+### Add an interface description
+
+Run `description <text>` in interface configuration mode to label an interface. A description records what the interface connects to, so you and other administrators can identify links without tracing cables. The description has no effect on how the interface forwards traffic. It appears in `show running-config`, `show interfaces`, and `show interfaces description`.
+
+```text
+R1#conf t
+Enter configuration commands, one per line.  End with CNTL/Z.
+R1(config)#int f0/0
+R1(config-if)#description Link to SW1
+```
+
+### Find an interface's speed and duplex
+
+Run `show interfaces <interface>` to check the speed and duplex that an interface is using. Find the line that shows the duplex setting and speed, such as `Full-duplex, 100Mb/s`. Both ends of a link must use the same duplex setting. Don't confuse this line with the `BW` value, which is a configurable bandwidth that routing protocols use to calculate metrics. The `Description` line shows the label you set with the `description` command.
+
+```text
+SW1#sh int f0/1
+FastEthernet0/1 is up, line protocol is up (connected)
+  Hardware is Lance, address is 00e0.8fd6.8901 (bia 00e0.8fd6.8901)
+  Description: Link to R1
+ BW 100000 Kbit, DLY 100 usec,
+     reliability 255/255, txload 1/255, rxload 1/255
+  Encapsulation ARPA, loopback not set
+  Keepalive set (10 sec)
+  Full-duplex, 100Mb/s
+```
+
+### Set an interface's speed and duplex
+
+By default, Ethernet interfaces autonegotiate speed and duplex with the device on the other end of the link. To set them manually, run `duplex <full|half>` and `speed <10|100|1000>` in interface configuration mode. Configure both values on both ends of the link. If you set both values on one end only, that end stops autonegotiating. The other end can sense the speed but defaults to half duplex at 10 or 100 Mbps, which causes a duplex mismatch.
+
+```text
+SW1#conf t
+Enter configuration commands, one per line.  End with CNTL/Z.
+SW1(config)#int f0/2
+SW1(config-if)#duplex full
+SW1(config-if)#speed 100
+```
+
+### Create a loopback interface
+
+Run `interface loopback <number>` in global configuration mode to create a **loopback interface**. A loopback is a virtual interface that isn't tied to a physical port. It stays up unless you shut it down, so it doesn't depend on any physical link. Assign it an IP address with a /32 mask (`255.255.255.255`), then run `do sh ip route` to confirm that the router added the route.
+
+```text
+R1(config)#interface loopback0
+
+R1(config-if)#
+%LINK-3-UPDOWN: Interface Loopback0, changed state to down
+
+%LINEPROTO-5-UPDOWN: Line protocol on Interface Loopback0, changed state to up
+
+R1(config-if)#ip address 192.168.0.1 255.255.255.255
+R1(config-if)#do sh ip route
+Codes: L - local, C - connected, S - static, R - RIP, M - mobile, B - BGP
+       D - EIGRP, EX - EIGRP external, O - OSPF, IA - OSPF inter area
+       N1 - OSPF NSSA external type 1, N2 - OSPF NSSA external type 2
+       E1 - OSPF external type 1, E2 - OSPF external type 2, E - EGP
+       i - IS-IS, L1 - IS-IS level-1, L2 - IS-IS level-2, ia - IS-IS inter area
+       * - candidate default, U - per-user static route, o - ODR
+       P - periodic downloaded static route
+
+Gateway of last resort is not set
+
+     10.0.0.0/8 is variably subnetted, 13 subnets, 3 masks
+C       10.0.0.0/24 is directly connected, FastEthernet0/0
+L       10.0.0.1/32 is directly connected, FastEthernet0/0
+C       10.0.1.0/24 is directly connected, FastEthernet0/1
+L       10.0.1.1/32 is directly connected, FastEthernet0/1
+C       10.0.2.0/24 is directly connected, FastEthernet1/0
+L       10.0.2.1/32 is directly connected, FastEthernet1/0
+C       10.0.3.0/24 is directly connected, FastEthernet1/1
+L       10.0.3.1/32 is directly connected, FastEthernet1/1
+S       10.1.0.0/16 [95/0] via 10.0.3.2
+D       10.1.0.0/24 [90/30720] via 10.0.0.2, 00:12:36, FastEthernet0/0
+D       10.1.1.0/24 [90/33280] via 10.0.0.2, 00:12:36, FastEthernet0/0
+D       10.1.2.0/24 [90/35840] via 10.0.0.2, 00:12:36, FastEthernet0/0
+D       10.1.3.0/24 [90/289280] via 10.0.0.2, 00:12:36, FastEthernet0/0
+     192.168.0.0/32 is subnetted, 1 subnets
+C       192.168.0.1/32 is directly connected, Loopback0
+```
+
+The last two lines show the new route. The router lists `192.168.0.1/32` as a connected (`C`) route on `Loopback0`. Each physical interface has a connected route for its /24 subnet and a separate local (`L`) /32 route for its own address. The loopback has only the connected route, because its /32 subnet already matches its single address.
+
+## MAC, ARP, and routing tables
+
+### View and clear the MAC address table
 
 Run `show mac address-table dynamic` to list the MAC addresses the switch has learned and the port where it learned each one. Each entry maps a MAC address to a VLAN and a port. A port with several entries, like `Fa0/24` in this example, often connects to another switch or router.
 
@@ -60,7 +280,19 @@ Vlan    Mac Address       Type        Ports
 ----    -----------       --------    -----
 ```
 
-## View and add routes
+### View the ARP table
+
+Run `show arp` to list the IP-to-MAC address mappings the router has learned on its connected subnets. Use this command to confirm that the router can reach a neighbor at Layer 2, such as its next-hop router or a server. The **Age (min)** column shows how many minutes ago the router learned each entry. A `-` in that column marks the router's own interface address.
+
+```text
+R1#show arp
+Protocol  Address          Age (min)  Hardware Addr   Type   Interface
+Internet  10.10.10.1              -   0090.0CD7.0D01  ARPA   FastEthernet0/0
+Internet  10.10.10.2              2   0004.9A96.A9A5  ARPA   FastEthernet0/0
+Internet  10.10.10.10             2   0090.21C6.D284  ARPA   FastEthernet0/0
+```
+
+### View and add routes
 
 Run `show ip route` to view the routes the router uses to forward packets. At the start, R1 has only a connected (`C`) route and a local (`L`) route for its one configured interface, G0/0. The connected route covers the interface's subnet. The local route is a /32 host route for the interface's own IP address.
 
@@ -148,323 +380,448 @@ L       10.10.20.1/32 is directly connected, GigabitEthernet0/1
 S       10.10.30.0/24 [1/0] via 10.10.10.2
 ```
 
-## Configure a DNS server
+### Remove a static route
 
-Run `ip name-server <ip-address>` in global configuration mode to set the DNS server that the router queries to resolve hostnames. With a DNS server configured, you can use hostnames instead of IP addresses in commands such as `ping` and `telnet`.
+To remove a static route, enter the same `ip route` command with `no` in front of it. The `no` command must match the configured route exactly. If it doesn't match, IOS returns `%No matching route to delete` and leaves the route in place.
 
-```text
-R1(config)#ip name-server 10.10.10.10
-```
-
-Run `show hosts` to verify the configuration. The `Name servers are` line lists the configured DNS server. The table at the bottom lists cached hostname-to-address mappings and is empty until the router resolves a name.
+Check the routing table to find the route's exact form. In this example, each static route lists both a next hop and an exit interface, such as `via 10.0.0.2, FastEthernet0/0`. Those routes were configured with both values, so the `no` command must include both:
 
 ```text
-R1(config)#do show hosts
-Default Domain is not set
-Name/address lookup uses domain service
-Name servers are 10.10.10.10
+Router(config)#do sh ip route
+Codes: L - local, C - connected, S - static, R - RIP, M - mobile, B - BGP
+       D - EIGRP, EX - EIGRP external, O - OSPF, IA - OSPF inter area
+       N1 - OSPF NSSA external type 1, N2 - OSPF NSSA external type 2
+       E1 - OSPF external type 1, E2 - OSPF external type 2, E - EGP
+       i - IS-IS, L1 - IS-IS level-1, L2 - IS-IS level-2, ia - IS-IS inter area
+       * - candidate default, U - per-user static route, o - ODR
+       P - periodic downloaded static route
 
-Codes: UN - unknown, EX - expired, OK - OK, ?? - revalidate
-       temp - temporary, perm - permanent
-       NA - Not Applicable None - Not defined
+Gateway of last resort is not set
 
-Host                      Port  Flags      Age Type   Address(es)
+     10.0.0.0/8 is variably subnetted, 8 subnets, 2 masks
+C       10.0.0.0/24 is directly connected, FastEthernet0/0
+L       10.0.0.1/32 is directly connected, FastEthernet0/0
+C       10.0.1.0/24 is directly connected, FastEthernet0/1
+L       10.0.1.1/32 is directly connected, FastEthernet0/1
+C       10.0.2.0/24 is directly connected, FastEthernet1/0
+L       10.0.2.1/32 is directly connected, FastEthernet1/0
+S       10.1.2.0/24 [1/0] via 10.0.0.2, FastEthernet0/0
+S       10.1.3.0/24 [1/0] via 10.0.0.2, FastEthernet0/0
+
+Router(config)#no ip route 10.1.2.0 255.255.255.0 f0/0 10.0.0.2
+Router(config)#no ip route 10.1.3.0 255.255.255.0 f0/0 10.0.0.2
 ```
 
-## View the ARP table
+## Dynamic routing
 
-Run `show arp` to list the IP-to-MAC address mappings the router has learned on its connected subnets. Use this command to confirm that the router can reach a neighbor at Layer 2, such as its next-hop router or a server. The **Age (min)** column shows how many minutes ago the router learned each entry. A `-` in that column marks the router's own interface address.
+### Configure RIP and debug its updates
+
+**Routing Information Protocol (RIP)** is a distance vector routing protocol that uses hop count as its metric. Configure it in three commands:
+
+- `router rip` starts the RIP process and enters router configuration mode.
+- `network 10.0.0.0` enables RIP on every interface with an address in the classful network 10.0.0.0/8. R1 sends updates out those interfaces and advertises their connected subnets.
+- `no auto-summary` stops R1 from summarizing subnets to their classful network at a major network boundary.
 
 ```text
-R1#show arp
-Protocol  Address          Age (min)  Hardware Addr   Type   Interface
-Internet  10.10.10.1              -   0090.0CD7.0D01  ARPA   FastEthernet0/0
-Internet  10.10.10.2              2   0004.9A96.A9A5  ARPA   FastEthernet0/0
-Internet  10.10.10.10             2   0090.21C6.D284  ARPA   FastEthernet0/0
+R1(config)#router rip
+R1(config-router)#network 10.0.0.0
+R1(config-router)#no auto-summary
 ```
 
-## Troubleshoot an unreachable host
-
-To troubleshoot an unreachable host:
-
-1. Run `ping` to confirm that the host is unreachable.
-2. Run `traceroute` to find the router where the path fails.
-3. On that router, run `show ip interface brief` to check interface status.
-4. Fix the fault. For example, run `no shutdown` on an interface that's shut down.
-5. Run `traceroute` again to confirm that the router forwards traffic.
-6. If a ping by hostname fails, check the `Translating` line for the DNS server address.
-7. Replace a wrong DNS server with `no ip name-server` and `ip name-server`.
-8. Ping the host by hostname to confirm the fix.
-
-### Isolate the fault and check each layer
-
-These steps follow a general method that applies to any reachability problem. First, isolate the device where the path fails. Then check that device from the bottom of the stack up. Use `traceroute` or a series of pings from the source toward the destination to find the last router that responds. The fault is usually on that router or the next hop after it. On that router, work through these checks in order:
-
-| Check             | Command                         | What to look for                                                                                                                                 |
-| ----------------- | ------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------ |
-| Interface status  | `show ip interface brief`       | `administratively down` means the interface is shut down. `down`/`down` points to a physical problem. `up`/`down` points to a data link problem. |
-| Addressing        | `show ip interface <interface>` | An IP address and mask in the same subnet as the neighbor.                                                                                       |
-| Routing           | `show ip route`                 | A route to the destination subnet.                                                                                                               |
-| Next-hop neighbor | `show arp`                      | An ARP entry for the next-hop address.                                                                                                           |
-| Name resolution   | `show hosts`                    | The correct DNS server address.                                                                                                                  |
-
-Follow these rules as you work:
-
-- **Read the failure codes.** `U` from `ping` or `!H` from `traceroute` means a router reported that it can't forward the packet. A `.` or `*` means no reply arrived, which can also mean a missing return route.
-- **Test with IP addresses before hostnames.** If a ping by IP address succeeds but a ping by hostname fails, the problem is name resolution, not routing.
-- **Check both directions.** A ping fails if the destination has no route back to the source. Check the routing table on each router in the return path too.
-- **Change one thing at a time.** Test again after each change so you know which change fixed the problem.
-
-### Example: Restore R3's connection to the DNS server
-
-#### Confirm that the host is unreachable
-
-In this example, R3 can't reach the DNS server at 10.10.10.10. Both `telnet` and `ping` fail. In the `ping` output, each `U` means a router on the path returned an ICMP destination unreachable message. The `.` entries alternate with the `U` entries because IOS rate-limits the unreachable messages it sends.
+In privileged EXEC mode, run `debug ip rip` to watch the updates R1 sends and receives. The output shows two update cycles from R1, each sent out all four interfaces:
 
 ```text
-R3>enable
-R3#telnet 10.10.10.10
-Trying 10.10.10.10 ...
-% Connection timed out; remote host not responding
-R3#ping 10.10.10.10
+R1#debug ip rip
+RIP protocol debugging is on
+R1#RIP: sending  v1 update to 255.255.255.255 via FastEthernet0/0 (10.0.0.1)
+RIP: build update entries
+      network 10.0.1.0 metric 1
+      network 10.0.2.0 metric 1
+      network 10.0.3.0 metric 1
+RIP: sending  v1 update to 255.255.255.255 via FastEthernet0/1 (10.0.1.1)
+RIP: build update entries
+      network 10.0.0.0 metric 1
+      network 10.0.2.0 metric 1
+      network 10.0.3.0 metric 1
+RIP: sending  v1 update to 255.255.255.255 via FastEthernet1/0 (10.0.2.1)
+RIP: build update entries
+      network 10.0.0.0 metric 1
+      network 10.0.1.0 metric 1
+      network 10.0.3.0 metric 1
+RIP: sending  v1 update to 255.255.255.255 via FastEthernet1/1 (10.0.3.1)
+RIP: build update entries
+      network 10.0.0.0 metric 1
+      network 10.0.1.0 metric 1
+      network 10.0.2.0 metric 1
 
-Type escape sequence to abort.
-Sending 5, 100-byte ICMP Echos to 10.10.10.10, timeout is 2 seconds:
-U.U.U
-Success rate is 0 percent (0/5)
+R1#RIP: sending  v1 update to 255.255.255.255 via FastEthernet0/0 (10.0.0.1)
+RIP: build update entries
+      network 10.0.1.0 metric 1
+      network 10.0.2.0 metric 1
+      network 10.0.3.0 metric 1
+RIP: sending  v1 update to 255.255.255.255 via FastEthernet0/1 (10.0.1.1)
+RIP: build update entries
+      network 10.0.0.0 metric 1
+      network 10.0.2.0 metric 1
+      network 10.0.3.0 metric 1
+RIP: sending  v1 update to 255.255.255.255 via FastEthernet1/0 (10.0.2.1)
+RIP: build update entries
+      network 10.0.0.0 metric 1
+      network 10.0.1.0 metric 1
+      network 10.0.3.0 metric 1
+RIP: sending  v1 update to 255.255.255.255 via FastEthernet1/1 (10.0.3.1)
+RIP: build update entries
+      network 10.0.0.0 metric 1
+      network 10.0.1.0 metric 1
+      network 10.0.2.0 metric 1
 ```
 
-#### Find where the path fails
+Each update in the output has the following parts:
 
-Run `traceroute` to find where the path fails. Traceroute sends probes with a time-to-live (TTL) of 1, then increases the TTL by 1 for each hop. Each router that decrements a probe's TTL to 0 drops the probe and returns an ICMP time exceeded message, which identifies that router. IOS sends three probes per hop and displays one line per hop: the hop number, the address of the router that replied, and the round-trip time for each probe. An asterisk (`*`) means a probe timed out. A code such as `!H` means the router returned an error instead of forwarding the probe.
+- `sending v1 update`: R1 runs RIP version 1, the default version it sends after `router rip`.
+- `to 255.255.255.255`: RIPv1 broadcasts its updates. RIPv2 sends them to the multicast address 224.0.0.9.
+- `via FastEthernet0/0 (10.0.0.1)`: The interface that sends the update and that interface's IP address.
+- `network 10.0.1.0`: A subnet R1 advertises. RIPv1 is **classful**, so the update carries no subnet mask. The receiving router applies the mask of its own interface in the same major network.
+- `metric 1`: The hop count to the subnet. R1 advertises its connected subnets with a metric of 1.
+- The second cycle: RIP sends a full update out every enabled interface every 30 seconds by default.
 
-In this output, R2 (10.10.20.2) answers at the first hop, then returns `!H` (host unreachable) at the second hop. R2 has no route to 10.10.10.0/24, so the fault is on R2.
+Each update leaves out the subnet of the interface that sends it. For example, the update out FastEthernet0/0 (10.0.0.1) lists 10.0.1.0, 10.0.2.0, and 10.0.3.0, but not 10.0.0.0. This behavior is **split horizon**: a router doesn't advertise a route out the interface it uses to reach that route. Split horizon prevents routing loops between neighbors.
+
+### Switch RIP to version 2
+
+**RIP version 2 (RIPv2)** is classless: its updates carry a prefix length with each subnet. To switch R1 to RIPv2, run `version 2` in router configuration mode. With RIPv2, `no auto-summary` takes effect, and R1 advertises its subnets instead of summarizing them to the classful network at a major network boundary.
+
+Debugging from the previous workflow is still on, so R1's RIPv2 updates appear right after the command:
 
 ```text
-R3#traceroute 10.10.10.10
-Type escape sequence to abort.
-Tracing the route to 10.10.10.10
-
-  1   10.10.20.2      20 msec   0 msec    0 msec    
-  2   10.10.20.2      !H        *     !H        
-  3   *     *         
+R1(config)#router rip
+R1(config-router)#version 2
+R1(config-router)#RIP: sending  v2 update to 224.0.0.9 via FastEthernet0/0 (10.0.0.1)
+RIP: build update entries
+      10.0.1.0/24 via 0.0.0.0, metric 1, tag 0
+      10.0.2.0/24 via 0.0.0.0, metric 1, tag 0
+      10.0.3.0/24 via 0.0.0.0, metric 1, tag 0
+RIP: sending  v2 update to 224.0.0.9 via FastEthernet0/1 (10.0.1.1)
+RIP: build update entries
+      10.0.0.0/24 via 0.0.0.0, metric 1, tag 0
+      10.0.2.0/24 via 0.0.0.0, metric 1, tag 0
+      10.0.3.0/24 via 0.0.0.0, metric 1, tag 0
+RIP: sending  v2 update to 224.0.0.9 via FastEthernet1/0 (10.0.2.1)
+RIP: build update entries
+      10.0.0.0/24 via 0.0.0.0, metric 1, tag 0
+      10.0.1.0/24 via 0.0.0.0, metric 1, tag 0
+      10.0.3.0/24 via 0.0.0.0, metric 1, tag 0
+RIP: sending  v2 update to 224.0.0.9 via FastEthernet1/1 (10.0.3.1)
+RIP: build update entries
+      10.0.0.0/24 via 0.0.0.0, metric 1, tag 0
+      10.0.1.0/24 via 0.0.0.0, metric 1, tag 0
 ```
 
-#### Bring up the interface on R2
+The RIPv2 updates differ from the RIPv1 updates in these ways:
 
-On R2, run `show ip interface brief`. F0/0 (10.10.10.2) is `administratively down`, so R2 has no connected route to 10.10.10.0/24. Run `no shutdown` on the interface to bring it up and restore the connected route.
+- `v2 update to 224.0.0.9`: R1 sends updates to the RIPv2 multicast address instead of broadcasting them. Only devices that listen for RIPv2 process them.
+- `10.0.1.0/24`: Each entry includes its prefix length, so the receiving router doesn't have to guess the mask.
+- `via 0.0.0.0`: The next-hop field. A value of 0.0.0.0 tells the receiving router to use R1's address, the source of the update, as the next hop.
+- `tag 0`: The route tag field. A tag can mark routes, for example routes redistributed from another protocol. A value of 0 means no tag is set.
+
+Split horizon still applies. Each update leaves out the subnet of the interface that sends it.
+
+### View RIP routes
+
+RIP is simple to configure and runs on most vendors' routers because it's an open standard. Use it in small networks or labs where you want routers to learn routes without configuring a static route for every subnet. RIP doesn't scale well:
+
+- It measures distance in hop count only, so it ignores link bandwidth.
+- A route with 16 hops is unreachable, which limits a RIP network to 15 hops.
+- It converges slowly after a topology change, because routers learn about changes from periodic updates.
+
+In larger networks, use OSPF or EIGRP instead.
+
+Run `show ip route rip` to display only the routes R1 learned from RIP:
 
 ```text
-R2>enable
-R2#show ip int brief
-Interface              IP-Address      OK? Method Status                Protocol 
-FastEthernet0/0        10.10.10.2      YES NVRAM  administratively down down 
-FastEthernet0/1        unassigned      YES NVRAM  administratively down down 
-FastEthernet1/0        10.10.20.2      YES NVRAM  up                    up 
-FastEthernet1/1        unassigned      YES NVRAM  administratively down down 
-Vlan1                  unassigned      YES unset  administratively down down
-R2#conf t
-Enter configuration commands, one per line.  End with CNTL/Z.
-R2(config)#int f0/0
-R2(config-if)#no shutdown
-
-R2(config-if)#
-%LINK-5-CHANGED: Interface FastEthernet0/0, changed state to up
-
-%LINEPROTO-5-UPDOWN: Line protocol on Interface FastEthernet0/0, changed state to up
-
-R2(config-if)#do sh ip int brief
-Interface              IP-Address      OK? Method Status                Protocol 
-FastEthernet0/0        10.10.10.2      YES NVRAM  up                    up 
-FastEthernet0/1        unassigned      YES NVRAM  administratively down down 
-FastEthernet1/0        10.10.20.2      YES NVRAM  up                    up 
-FastEthernet1/1        unassigned      YES NVRAM  administratively down down 
-Vlan1                  unassigned      YES unset  administratively down down
+R1#sh ip route rip
+     10.0.0.0/8 is variably subnetted, 12 subnets, 2 masks
+R       10.1.0.0/24 [120/1] via 10.0.0.2, 00:00:01, FastEthernet0/0
+R       10.1.1.0/24 [120/2] via 10.0.0.2, 00:00:01, FastEthernet0/0
+                    [120/2] via 10.0.3.2, 00:00:16, FastEthernet1/1
+R       10.1.2.0/24 [120/2] via 10.0.3.2, 00:00:16, FastEthernet1/1
+R       10.1.3.0/24 [120/1] via 10.0.3.2, 00:00:16, FastEthernet1/1
 ```
 
-#### Verify the path with traceroute
+Each RIP route has the following parts:
 
-Run `traceroute` from R3 again. R2 no longer returns `!H`, so it now forwards the probes toward 10.10.10.0/24.
+- `R`: The router learned the route from RIP.
+- `[120/1]`: `120` is RIP's administrative distance, and `1` is the metric in hops. A connected or static route to the same subnet has a lower administrative distance, so the router prefers it over the RIP route.
+- `via 10.0.0.2`: The next hop, which is the neighbor that advertised the route.
+- `00:00:01`: The time since R1 last received an update for the route.
+- `FastEthernet0/0`: The exit interface toward the next hop.
+
+R1 has two paths to 10.1.1.0/24, one through each neighbor. Both cost 2 hops, so R1 installs both routes and load balances traffic across them.
+
+The heading counts 12 subnets because it includes every route in 10.0.0.0/8, such as connected and local routes, even though the command displays only the RIP routes.
+
+### View the RIP database
+
+The **RIP database** holds every route that RIP knows about, including routes it doesn't install in the routing table. `show ip route rip` shows only the RIP routes that won a place in the routing table. If another source, such as OSPF, offers the same prefix with a lower administrative distance, the RIP route stays in the RIP database but not in the routing table. Run `show ip rip database` to see what RIP learned, whether or not the router uses it:
 
 ```text
-R3#traceroute 10.10.10.10
-Type escape sequence to abort.
-Tracing the route to 10.10.10.10
-
-  1   10.10.20.2      0 msec    0 msec    0 msec    
-  2   *     *     *     
-  3   *     *     0 msec
+R2#sh ip rip database
+10.0.1.0/24    auto-summary
+10.0.1.0/24
+    [4] via 10.1.0.1, 00:00:13, FastEthernet0/1
+10.0.2.0/24    auto-summary
+10.0.2.0/24
+    [4] via 10.1.0.1, 00:00:13, FastEthernet0/1
+10.0.3.0/24    auto-summary
+10.0.3.0/24
+    [3] via 10.1.0.1, 00:00:13, FastEthernet0/1
+10.1.0.0/24    auto-summary
+10.1.0.0/24    directly connected, FastEthernet0/1
+10.1.1.0/24    auto-summary
+10.1.1.0/24
+    [1] via 10.1.0.1, 00:00:13, FastEthernet0/1
+10.1.2.0/24    auto-summary
+10.1.2.0/24
+    [2] via 10.1.0.1, 00:00:13, FastEthernet0/1
+10.1.3.0/24    is possibly down
+10.1.3.0/24
+    [2] via 10.1.0.1, 00:00:13, FastEthernet0/1    is possibly down
 ```
 
-#### Fix the DNS server on R3
+Each prefix has two lines. The first line is a summary entry for the prefix. The second line shows the details of the route:
 
-Next, ping R1 by hostname from R3. The ping fails because the `Translating` line shows R3 sending DNS queries to 10.10.10.1, which is R1, not the DNS server. Run `no ip name-server 10.10.10.1` to remove the wrong server. Then run `ip name-server 10.10.10.10` to point R3 to the correct DNS server. The ping by hostname then succeeds, which confirms that R3 can resolve names and reach the 10.10.10.0/24 subnet.
+- `[4]`: The metric in hops.
+- `via 10.1.0.1`: The neighbor that advertised the route.
+- `00:00:13`: The time since R2 last received an update for the route.
+- `FastEthernet0/1`: The interface that received the update.
+
+R2 learns every remote route from a single neighbor, 10.1.0.1, on Fa0/1. Subnet 10.1.0.0/24 shows `directly connected` because RIP advertises R2's own connected network on Fa0/1.
+
+`is possibly down` means that RIP has marked 10.1.3.0/24 as unreachable and placed it in **holddown**. During holddown, RIP ignores updates for the route with a worse metric, which prevents the router from accepting bad information about a failed network while the topology converges.
+
+### Turn off debugging
+
+Debugging uses CPU, and on a busy router the output can flood the console. Turn it off when you finish. In privileged EXEC mode, run `no debug ip rip` to turn off RIP debugging only, or run `undebug all` to turn off every active debug:
 
 ```text
-R3#ping R1
-Translating "R1"...domain server (10.10.10.1)
-% Unrecognized host or address or protocol not running.
-
-R3#conf t
-Enter configuration commands, one per line.  End with CNTL/Z.
-R3(config)#no ip name-server 10.10.10.1
-R3(config)#ip name-server 10.10.10.10
-R3(config)#do ping R1
-Translating "R1"...domain server (10.10.10.10)
-Type escape sequence to abort.
-Sending 5, 100-byte ICMP Echos to 10.10.10.1, timeout is 2 seconds:
-!!!!!
-Success rate is 100 percent (5/5), round-trip min/avg/max = 0/2/9 ms
+R1#no debug ip rip
+R1#undebug all
 ```
 
-## Set the hostname and assign an interface IP address
+### Enable OSPF on a router
 
-Run `hostname <name>` in global configuration mode to name the device. The prompt changes to the new name as soon as you press Enter. To assign an IP address, enter interface configuration mode and run `ip address <address> <mask>`. The **Method** column in `show ip interface brief` changes to `manual` for the configured interface. Router interfaces are shut down by default, so F0/0 stays `administratively down` until you run `no shutdown`.
+**Open Shortest Path First (OSPF)** is an open-standard link-state routing protocol. Two commands enable OSPF on R2 and add its interfaces to a single area:
+
+- `router ospf 1` starts OSPF process 1 and enters router configuration mode. The **process ID** is locally significant, so it doesn't have to match on neighboring routers.
+- `network 10.0.0.0 0.255.255.255 area 0` enables OSPF on every interface with an address that starts with 10, and places those interfaces in area 0. The second value is a **wildcard mask**, not a subnet mask: a 0 bit must match and a 1 bit can be anything. **Area 0** is the backbone area.
 
 ```text
-Router>enable
-Router#conf t
-Enter configuration commands, one per line.  End with CNTL/Z.
-Router(config)#hostname R2
-R2(config)#do sh ip int brief
-Interface              IP-Address      OK? Method Status                Protocol 
-FastEthernet0/0        unassigned      YES unset  administratively down down 
-FastEthernet0/1        unassigned      YES unset  administratively down down 
-Vlan1                  unassigned      YES unset  administratively down down
-R2(config)#int f0/0
-R2(config-if)#ip address 10.10.10.2 255.255.255.0
-R2(config-if)#
-R2#
-%SYS-5-CONFIG_I: Configured from console by console
-
-R2#sh ip int brief
-Interface              IP-Address      OK? Method Status                Protocol 
-FastEthernet0/0        10.10.10.2      YES manual administratively down down 
-FastEthernet0/1        unassigned      YES unset  administratively down down 
-Vlan1                  unassigned      YES unset  administratively down down
+R2(config)#router ospf 1
+R2(config-router)#network 10.0.0.0 0.255.255.255 area 0
 ```
 
-To enable the interface, run `no shutdown` in interface configuration mode. The router logs the link and line protocol state changes, and `show ip interface brief` shows the interface as `up`/`up`. This example shows the same step on R1.
+### View the OSPF link-state database
+
+Each OSPF router stores the **link-state advertisements (LSAs)** it learns in its **link-state database (LSDB)**, then runs the shortest path first (SPF) algorithm on that database to build its routes. Every router in an area holds the same LSDB, so you can check from any router which routers and segments OSPF knows about. In privileged EXEC mode, run `show ip ospf database`:
 
 ```text
-R1(config)#int f0/0
-R1(config-if)#no shutdown
+R1#show ip ospf database
+            OSPF Router with ID (10.0.3.1) (Process ID 1)
 
-R1(config-if)#
-%LINK-5-CHANGED: Interface FastEthernet0/0, changed state to up
+                Router Link States (Area 0)
 
-%LINEPROTO-5-UPDOWN: Line protocol on Interface FastEthernet0/0, changed state to up
+Link ID         ADV Router      Age         Seq#       Checksum Link count
+10.1.1.2        10.1.1.2        419         0x80000004 0x00529f 2
+10.1.3.2        10.1.3.2        394         0x80000004 0x006e65 2
+203.0.113.1     203.0.113.1     394         0x80000005 0x00df85 3
+10.0.3.1        10.0.3.1        223         0x80000007 0x00557f 3
+10.1.0.2        10.1.0.2        223         0x80000005 0x00cb51 1
 
-R1(config-if)#do sh ip int brief
-Interface              IP-Address      OK? Method Status                Protocol 
-FastEthernet0/0        10.10.10.1      YES manual up                    up 
-FastEthernet0/1        unassigned      YES unset  administratively down down 
-Vlan1                  unassigned      YES unset  administratively down down
+                Net Link States (Area 0)
+Link ID         ADV Router      Age         Seq#       Checksum
+10.1.0.2        10.1.0.2        480         0x80000001 0x00c21f
+10.0.3.1        10.0.3.1        426         0x80000002 0x0011fb
+10.1.1.1        203.0.113.1     419         0x80000001 0x005e53
+10.1.3.1        203.0.113.1     394         0x80000002 0x00347a
 ```
 
-## Assign a management IP address to a switch
+The heading shows that R1's **router ID** is 10.0.3.1 and that it runs OSPF process 1. The output has two sections:
 
-A Layer 2 switch forwards frames without an IP address, but it needs one before you can manage it remotely, for example with Telnet or SSH. Assign the address to a **switch virtual interface (SVI)**, a logical Layer 3 interface for a VLAN. Every switch port is in VLAN 1 by default, so hosts on any port can reach the VLAN 1 SVI (`Vlan1`).
+- **Router Link States** are **Type 1 LSAs**. Each router in the area originates one Type 1 LSA that describes its own links. This area has five routers.
+- **Net Link States** are **Type 2 LSAs**. The **designated router (DR)** on each multiaccess segment, such as an Ethernet LAN, originates one Type 2 LSA for that segment. This area has four segments with a DR. Router 203.0.113.1 is the DR on two of them.
 
-Run `show vlan brief` to see which ports belong to each VLAN. In this output, all ports are in VLAN 1. Then run `show ip interface brief` to check the interfaces. The physical ports are `down`/`down`, which means they have no link. `Vlan1` is `administratively down`.
+The columns describe each LSA:
+
+- **Link ID:** For a Type 1 LSA, the router ID of the router. For a Type 2 LSA, the DR's interface IP address on that segment.
+- **ADV Router:** The router ID of the router that originated the LSA.
+- **Age:** Seconds since the LSA was originated or last refreshed. OSPF refreshes each LSA every 30 minutes and removes an LSA that reaches 3600 seconds.
+- **Seq#:** The LSA's version number. It starts at 0x80000001 and increases each time the originating router sends a new version, so routers can tell which copy is newer.
+- **Checksum:** Detects corruption in the LSA contents.
+- **Link count:** The number of links that the router describes in its Type 1 LSA.
+
+### Remove OSPF from a router
+
+To stop running OSPF on a router, add `no` before the command that started the process. The process ID must match the one you configured. Removing the process also deletes every command under it, such as its `network` statements. The router drops its OSPF neighbor adjacencies and removes its OSPF-learned routes from the routing table:
 
 ```text
-Switch>enable
-Switch#conf t
-Enter configuration commands, one per line.  End with CNTL/Z.
-Switch(config)#hostname SW1
-SW1(config)#do sh vlan brief
-
-VLAN Name                             Status    Ports
----- -------------------------------- --------- -------------------------------
-1    default                          active    Fa0/1, Fa0/2, Fa0/3, Fa0/4
-                                                Fa0/5, Fa0/6, Fa0/7, Fa0/8
-                                                Fa0/9, Fa0/10, Fa0/11, Fa0/12
-                                                Fa0/13, Fa0/14, Fa0/15, Fa0/16
-                                                Fa0/17, Fa0/18, Fa0/19, Fa0/20
-                                                Fa0/21, Fa0/22, Fa0/23, Fa0/24
-                                                Gig0/1, Gig0/2
-1002 fddi-default                     active    
-1003 token-ring-default               active    
-1004 fddinet-default                  active    
-1005 trnet-default                    active    
-SW1(config)#do sh ip int brief
-Interface              IP-Address      OK? Method Status                Protocol 
-FastEthernet0/1        unassigned      YES manual down                  down 
-...
-Vlan1                  unassigned      YES manual administratively down down
+R3(config)#no router ospf 1
 ```
 
-To assign the address, run `interface vlan 1`, then `ip address <address> <mask>`. To show only the SVI, pipe `show ip interface brief` to `include Vlan1`. The SVI has its address but stays `administratively down` until you run `no shutdown`. The log messages at the end show Fa0/1 and Fa0/2 coming up as devices connect to them.
+### Configure EIGRP and verify its routes
+
+**Enhanced Interior Gateway Routing Protocol (EIGRP)** is a Cisco-developed distance vector routing protocol. Unlike RIP, which counts hops, EIGRP calculates a metric from the bandwidth and delay along the path, so it prefers faster links. Three commands enable EIGRP on R1:
+
+- `router eigrp 100` starts EIGRP and enters router configuration mode. The number is the **autonomous system (AS) number**. Unlike an OSPF process ID, the AS number must match on every router that forms an EIGRP neighbor relationship.
+- `no auto-summary` turns off automatic summarization at classful network boundaries, so EIGRP advertises each subnet with its own mask.
+- `network 10.0.0.0 0.255.255.255` enables EIGRP on every interface with an address that starts with 10. The second value is a wildcard mask.
 
 ```text
-SW1(config)#int vlan1
-SW1(config-if)#ip address 10.10.10.10 255.255.255.0
-SW1(config-if)#
-SW1#
-%SYS-5-CONFIG_I: Configured from console by console
-
-SW1#sh ip int brief | include Vlan1
-Vlan1                  10.10.10.10     YES manual administratively down down
+R1(config)#router eigrp 100
+R1(config-router)#no auto-summary
+R1(config-router)#network 10.0.0.0 0.255.255.255
 ```
 
-To enable the SVI, run `no shutdown` in interface configuration mode.
+After the neighbors exchange routes, run `show ip route` in privileged EXEC mode to see the EIGRP routes:
 
 ```text
-SW1#conf t
-Enter configuration commands, one per line.  End with CNTL/Z.
-SW1(config)#int Vlan1
-SW1(config-if)#no shutdown
+R1#sh ip route
+Codes: L - local, C - connected, S - static, R - RIP, M - mobile, B - BGP
+       D - EIGRP, EX - EIGRP external, O - OSPF, IA - OSPF inter area
+       N1 - OSPF NSSA external type 1, N2 - OSPF NSSA external type 2
+       E1 - OSPF external type 1, E2 - OSPF external type 2, E - EGP
+       i - IS-IS, L1 - IS-IS level-1, L2 - IS-IS level-2, ia - IS-IS inter area
+       * - candidate default, U - per-user static route, o - ODR
+       P - periodic downloaded static route
+
+Gateway of last resort is not set
+
+     10.0.0.0/8 is variably subnetted, 12 subnets, 2 masks
+C       10.0.0.0/24 is directly connected, FastEthernet0/0
+L       10.0.0.1/32 is directly connected, FastEthernet0/0
+C       10.0.1.0/24 is directly connected, FastEthernet0/1
+L       10.0.1.1/32 is directly connected, FastEthernet0/1
+C       10.0.2.0/24 is directly connected, FastEthernet1/0
+L       10.0.2.1/32 is directly connected, FastEthernet1/0
+C       10.0.3.0/24 is directly connected, FastEthernet1/1
+L       10.0.3.1/32 is directly connected, FastEthernet1/1
+D       10.1.0.0/24 [90/30720] via 10.0.0.2, 00:01:38, FastEthernet0/0
+D       10.1.1.0/24 [90/33280] via 10.0.0.2, 00:01:07, FastEthernet0/0
+D       10.1.2.0/24 [90/35840] via 10.0.0.2, 00:00:41, FastEthernet0/0
+D       10.1.3.0/24 [90/289280] via 10.0.0.2, 00:00:41, FastEthernet0/0
 ```
 
-The switch also needs a default gateway to reply to management traffic from other subnets. Run `ip default-gateway <address>` in global configuration mode. In this example, the gateway is R2 at 10.10.10.2. To verify the setting, run `show running-config | include default-gateway`. The output shows the configured gateway address.
+- `D`: The route came from EIGRP.
+- `[90/30720]`: 90 is the administrative distance for internal EIGRP routes, and 30720 is the EIGRP metric. EIGRP's AD is lower than RIP's 120 and OSPF's 110, so the router prefers an EIGRP route when more than one of these protocols offers the same prefix.
+- `via 10.0.0.2`: The next-hop neighbor. R1 learns all four remote subnets through the same neighbor on Fa0/0.
+
+The metric to 10.1.3.0/24 is 289280, far higher than the other routes. The path to that subnet includes a link with lower bandwidth or higher delay than the other paths.
+
+### Remove RIP and EIGRP from a router
+
+To remove a routing protocol, add `no` before the command that started it. RIP runs a single process with no number, so `no router rip` is enough. EIGRP needs the AS number you configured. Each command deletes the protocol's configuration, including its `network` statements, and removes the routes the router learned from that protocol:
 
 ```text
-SW1(config)#ip default-gateway 10.10.10.2
-SW1(config)#do sh running-config | include default-gateway
-ip default-gateway 10.10.10.2
+R5(config)#no router rip
+R5(config)#no router eigrp 100
 ```
 
-## Add an interface description
+### Add floating static routes as a backup
 
-Run `description <text>` in interface configuration mode to label an interface. A description records what the interface connects to, so you and other administrators can identify links without tracing cables. The description has no effect on how the interface forwards traffic. It appears in `show running-config`, `show interfaces`, and `show interfaces description`.
+A **floating static route** is a static route with an administrative distance higher than the dynamic routing protocol's, so the router uses it only when the dynamic route disappears. A static route normally has an AD of 1 and always wins. To make one float, add the AD as the last argument of `ip route`. An AD of 95 is higher than EIGRP's 90, so EIGRP routes take priority while EIGRP is up.
+
+Each router below gets a /16 summary route toward the other half of the network. If EIGRP fails, traffic still has a path:
 
 ```text
-R1#conf t
-Enter configuration commands, one per line.  End with CNTL/Z.
-R1(config)#int f0/0
-R1(config-if)#description Link to SW1
+R1(config)#ip route 10.1.0.0 255.255.0.0 10.0.3.2 95
+R2(config)#ip route 10.0.0.0 255.255.0.0 10.1.0.1 95
+R3(config)#ip route 10.0.0.0 255.255.0.0 10.1.1.1 95
+R4(config)#ip route 10.0.0.0 255.255.0.0 10.1.3.2 95
+R5(config)#ip route 10.0.0.0 255.255.0.0 10.0.3.1 95
+R5(config)#ip route 10.1.0.0 255.255.0.0 10.1.3.1 95
 ```
 
-## Find an interface's speed and duplex
-
-Run `show interfaces <interface>` to check the speed and duplex that an interface is using. Find the line that shows the duplex setting and speed, such as `Full-duplex, 100Mb/s`. Both ends of a link must use the same duplex setting. Don't confuse this line with the `BW` value, which is a configurable bandwidth that routing protocols use to calculate metrics. The `Description` line shows the label you set with the `description` command.
+In privileged EXEC mode, run `show ip route` on R1 to check the result:
 
 ```text
-SW1#sh int f0/1
-FastEthernet0/1 is up, line protocol is up (connected)
-  Hardware is Lance, address is 00e0.8fd6.8901 (bia 00e0.8fd6.8901)
-  Description: Link to R1
- BW 100000 Kbit, DLY 100 usec,
-     reliability 255/255, txload 1/255, rxload 1/255
-  Encapsulation ARPA, loopback not set
-  Keepalive set (10 sec)
-  Full-duplex, 100Mb/s
+R1#sh ip route
+Codes: L - local, C - connected, S - static, R - RIP, M - mobile, B - BGP
+D - EIGRP, EX - EIGRP external, O - OSPF, IA - OSPF inter area
+N1 - OSPF NSSA external type 1, N2 - OSPF NSSA external type 2
+E1 - OSPF external type 1, E2 - OSPF external type 2
+i - IS-IS, su - IS-IS summary, L1 - IS-IS level-1, L2 - IS-IS level-2
+ia - IS-IS inter area, * - candidate default, U - per-user static route
+o - ODR, P - periodic downloaded static route, H - NHRP, l - LISP
++ - replicated route, % - next hop override
+Gateway of last resort is not set
+10.0.0.0/8 is variably subnetted, 13 subnets, 3 masks
+C 10.0.0.0/24 is directly connected, FastEthernet0/0
+L 10.0.0.1/32 is directly connected, FastEthernet0/0
+C 10.0.1.0/24 is directly connected, FastEthernet0/1
+L 10.0.1.1/32 is directly connected, FastEthernet0/1
+C 10.0.2.0/24 is directly connected, FastEthernet1/0
+L 10.0.2.1/32 is directly connected, FastEthernet1/0
+C 10.0.3.0/24 is directly connected, FastEthernet1/1
+L 10.0.3.1/32 is directly connected, FastEthernet1/1
+S 10.1.0.0/16 [95/0] via 10.0.3.2
+D 10.1.0.0/24 [90/30720] via 10.0.0.2, 00:04:48, FastEthernet0/0
+D 10.1.1.0/24 [90/33280] via 10.0.0.2, 00:04:45, FastEthernet0/0
+D 10.1.2.0/24 [90/35840] via 10.0.0.2, 00:04:41, FastEthernet0/0
+D 10.1.3.0/24 [90/266240] via 10.0.0.2, 00:03:02, FastEthernet0/0
 ```
 
-## Set an interface's speed and duplex
+The static route shows `[95/0]`: an AD of 95 and a metric of 0. It appears in the table next to the EIGRP routes because it has a different prefix length. The router compares AD only between routes to the same prefix. For a packet to a host in 10.1.1.0/24, the router uses the longest prefix match, so the EIGRP /24 route wins and traffic goes out Fa0/0. If EIGRP loses its /24 routes, the /16 static route still matches, and traffic goes to 10.0.3.2 out Fa1/1 instead.
 
-By default, Ethernet interfaces autonegotiate speed and duplex with the device on the other end of the link. To set them manually, run `duplex <full|half>` and `speed <10|100|1000>` in interface configuration mode. Configure both values on both ends of the link. If you set both values on one end only, that end stops autonegotiating. The other end can sense the speed but defaults to half duplex at 10 or 100 Mbps, which causes a duplex mismatch.
+The heading now reads 13 subnets and 3 masks because the /16 route adds a third mask length to the /24 and /32 routes.
+
+### Advertise a loopback interface with EIGRP
+
+To advertise a loopback address to EIGRP neighbors, add a `network` command that matches it under the existing EIGRP process. The wildcard mask `0.0.0.255` matches every address from 192.168.0.0 to 192.168.0.255, which includes R1's loopback address, 192.168.0.1.
 
 ```text
-SW1#conf t
-Enter configuration commands, one per line.  End with CNTL/Z.
-SW1(config)#int f0/2
-SW1(config-if)#duplex full
-SW1(config-if)#speed 100
+R1(config)#router eigrp 100
+R1(config-router)#network 192.168.0.0 0.0.0.255
 ```
 
-## Discover neighbors with CDP
+Run `sh ip route` to verify the loopback routes:
+
+```text
+R1#sh ip route
+Codes: L - local, C - connected, S - static, R - RIP, M - mobile, B - BGP
+D - EIGRP, EX - EIGRP external, O - OSPF, IA - OSPF inter area
+N1 - OSPF NSSA external type 1, N2 - OSPF NSSA external type 2
+E1 - OSPF external type 1, E2 - OSPF external type 2
+i - IS-IS, su - IS-IS summary, L1 - IS-IS level-1, L2 - IS-IS level-2
+ia - IS-IS inter area, * - candidate default, U - per-user static route
+o - ODR, P - periodic downloaded static route, H - NHRP, l - LISP
++ - replicated route, % - next hop override
+Gateway of last resort is not set
+10.0.0.0/8 is variably subnetted, 13 subnets, 3 masks
+C 10.0.0.0/24 is directly connected, FastEthernet0/0
+L 10.0.0.1/32 is directly connected, FastEthernet0/0
+C 10.0.1.0/24 is directly connected, FastEthernet0/1
+L 10.0.1.1/32 is directly connected, FastEthernet0/1
+C 10.0.2.0/24 is directly connected, FastEthernet1/0
+L 10.0.2.1/32 is directly connected, FastEthernet1/0
+C 10.0.3.0/24 is directly connected, FastEthernet1/1
+L 10.0.3.1/32 is directly connected, FastEthernet1/1
+S 10.1.0.0/16 [95/0] via 10.0.3.2
+D 10.1.0.0/24 [90/30720] via 10.0.0.2, 00:04:53, FastEthernet0/0
+D 10.1.1.0/24 [90/33280] via 10.0.0.2, 00:04:53, FastEthernet0/0
+D 10.1.2.0/24 [90/35840] via 10.0.0.2, 00:04:53, FastEthernet0/0
+D 10.1.3.0/24 [90/261120] via 10.0.3.2, 00:04:24, FastEthernet1/1
+192.168.0.0/32 is subnetted, 5 subnets
+C 192.168.0.1/32 is directly connected, Loopback0
+D 192.168.0.2/32 [90/156160] via 10.0.0.2, 00:00:26, FastEthernet0/0
+D 192.168.0.3/32 [90/158720] via 10.0.0.2, 00:00:23, FastEthernet0/0
+D 192.168.0.4/32 [90/161280] via 10.0.0.2, 00:00:20, FastEthernet0/0
+D 192.168.0.5/32 [90/386560] via 10.0.3.2, 00:00:17, FastEthernet1/1
+```
+
+The 192.168.0.0/32 heading now lists 5 subnets. R1's own loopback stays a connected (`C`) route. The other four /32 routes are EIGRP (`D`) routes to the loopbacks on the other routers, which means those routers also advertise their loopbacks into EIGRP. R1 sends traffic for 192.168.0.2, 192.168.0.3, and 192.168.0.4 to 10.0.0.2 out Fa0/0. It sends traffic for 192.168.0.5 to 10.0.3.2 out Fa1/1. The loopback routes have higher metrics than the /24 routes because a loopback interface has a default delay of 5000 microseconds, and EIGRP adds that delay to the path's total delay.
+
+## Discovery and troubleshooting
+
+### Discover neighbors with CDP
 
 **Cisco Discovery Protocol (CDP)** is a Cisco-proprietary Layer 2 protocol that Cisco devices use to advertise themselves to directly connected neighbors. CDP is enabled by default. Use it to confirm which device and port sit on the other end of a link without tracing cables. Run `show cdp neighbors` to list each neighbor's hostname (**Device ID**), your local interface, the neighbor's platform, and the neighbor's port (**Port ID**). The **Holdtme** column shows how many seconds the device keeps the entry if no new advertisement arrives.
 
@@ -513,7 +870,179 @@ Capability Codes: R - Router, T - Trans Bridge, B - Source Route Bridge
 Device ID    Local Intrfce   Holdtme    Capability   Platform    Port ID
 ```
 
-## Reset a router and save its configuration
+### Troubleshoot an unreachable host
+
+To troubleshoot an unreachable host:
+
+1. Run `ping` to confirm that the host is unreachable.
+2. Run `traceroute` to find the router where the path fails.
+3. On that router, run `show ip interface brief` to check interface status.
+4. Fix the fault. For example, run `no shutdown` on an interface that's shut down.
+5. Run `traceroute` again to confirm that the router forwards traffic.
+6. If a ping by hostname fails, check the `Translating` line for the DNS server address.
+7. Replace a wrong DNS server with `no ip name-server` and `ip name-server`.
+8. Ping the host by hostname to confirm the fix.
+
+#### Isolate the fault and check each layer
+
+These steps follow a general method that applies to any reachability problem. First, isolate the device where the path fails. Then check that device from the bottom of the stack up. Use `traceroute` or a series of pings from the source toward the destination to find the last router that responds. The fault is usually on that router or the next hop after it. On that router, work through these checks in order:
+
+| Check             | Command                         | What to look for                                                                                                                                 |
+| ----------------- | ------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------ |
+| Interface status  | `show ip interface brief`       | `administratively down` means the interface is shut down. `down`/`down` points to a physical problem. `up`/`down` points to a data link problem. |
+| Addressing        | `show ip interface <interface>` | An IP address and mask in the same subnet as the neighbor.                                                                                       |
+| Routing           | `show ip route`                 | A route to the destination subnet.                                                                                                               |
+| Next-hop neighbor | `show arp`                      | An ARP entry for the next-hop address.                                                                                                           |
+| Name resolution   | `show hosts`                    | The correct DNS server address.                                                                                                                  |
+
+Follow these rules as you work:
+
+- **Read the failure codes.** `U` from `ping` or `!H` from `traceroute` means a router reported that it can't forward the packet. A `.` or `*` means no reply arrived, which can also mean a missing return route.
+- **Test with IP addresses before hostnames.** If a ping by IP address succeeds but a ping by hostname fails, the problem is name resolution, not routing.
+- **Check both directions.** A ping fails if the destination has no route back to the source. Check the routing table on each router in the return path too.
+- **Change one thing at a time.** Test again after each change so you know which change fixed the problem.
+
+#### Example: Restore R3's connection to the DNS server
+
+##### Confirm that the host is unreachable
+
+In this example, R3 can't reach the DNS server at 10.10.10.10. Both `telnet` and `ping` fail. In the `ping` output, each `U` means a router on the path returned an ICMP destination unreachable message. The `.` entries alternate with the `U` entries because IOS rate-limits the unreachable messages it sends.
+
+```text
+R3>enable
+R3#telnet 10.10.10.10
+Trying 10.10.10.10 ...
+% Connection timed out; remote host not responding
+R3#ping 10.10.10.10
+
+Type escape sequence to abort.
+Sending 5, 100-byte ICMP Echos to 10.10.10.10, timeout is 2 seconds:
+U.U.U
+Success rate is 0 percent (0/5)
+```
+
+##### Find where the path fails
+
+Run `traceroute` to find where the path fails. Traceroute sends probes with a time-to-live (TTL) of 1, then increases the TTL by 1 for each hop. Each router that decrements a probe's TTL to 0 drops the probe and returns an ICMP time exceeded message, which identifies that router. IOS sends three probes per hop and displays one line per hop: the hop number, the address of the router that replied, and the round-trip time for each probe. An asterisk (`*`) means a probe timed out. A code such as `!H` means the router returned an error instead of forwarding the probe.
+
+In this output, R2 (10.10.20.2) answers at the first hop, then returns `!H` (host unreachable) at the second hop. R2 has no route to 10.10.10.0/24, so the fault is on R2.
+
+```text
+R3#traceroute 10.10.10.10
+Type escape sequence to abort.
+Tracing the route to 10.10.10.10
+
+  1   10.10.20.2      20 msec   0 msec    0 msec    
+  2   10.10.20.2      !H        *     !H        
+  3   *     *         
+```
+
+##### Bring up the interface on R2
+
+On R2, run `show ip interface brief`. F0/0 (10.10.10.2) is `administratively down`, so R2 has no connected route to 10.10.10.0/24. Run `no shutdown` on the interface to bring it up and restore the connected route.
+
+```text
+R2>enable
+R2#show ip int brief
+Interface              IP-Address      OK? Method Status                Protocol 
+FastEthernet0/0        10.10.10.2      YES NVRAM  administratively down down 
+FastEthernet0/1        unassigned      YES NVRAM  administratively down down 
+FastEthernet1/0        10.10.20.2      YES NVRAM  up                    up 
+FastEthernet1/1        unassigned      YES NVRAM  administratively down down 
+Vlan1                  unassigned      YES unset  administratively down down
+R2#conf t
+Enter configuration commands, one per line.  End with CNTL/Z.
+R2(config)#int f0/0
+R2(config-if)#no shutdown
+
+R2(config-if)#
+%LINK-5-CHANGED: Interface FastEthernet0/0, changed state to up
+
+%LINEPROTO-5-UPDOWN: Line protocol on Interface FastEthernet0/0, changed state to up
+
+R2(config-if)#do sh ip int brief
+Interface              IP-Address      OK? Method Status                Protocol 
+FastEthernet0/0        10.10.10.2      YES NVRAM  up                    up 
+FastEthernet0/1        unassigned      YES NVRAM  administratively down down 
+FastEthernet1/0        10.10.20.2      YES NVRAM  up                    up 
+FastEthernet1/1        unassigned      YES NVRAM  administratively down down 
+Vlan1                  unassigned      YES unset  administratively down down
+```
+
+##### Verify the path with traceroute
+
+Run `traceroute` from R3 again. R2 no longer returns `!H`, so it now forwards the probes toward 10.10.10.0/24.
+
+```text
+R3#traceroute 10.10.10.10
+Type escape sequence to abort.
+Tracing the route to 10.10.10.10
+
+  1   10.10.20.2      0 msec    0 msec    0 msec    
+  2   *     *     *     
+  3   *     *     0 msec
+```
+
+##### Fix the DNS server on R3
+
+Next, ping R1 by hostname from R3. The ping fails because the `Translating` line shows R3 sending DNS queries to 10.10.10.1, which is R1, not the DNS server. Run `no ip name-server 10.10.10.1` to remove the wrong server. Then run `ip name-server 10.10.10.10` to point R3 to the correct DNS server. The ping by hostname then succeeds, which confirms that R3 can resolve names and reach the 10.10.10.0/24 subnet.
+
+```text
+R3#ping R1
+Translating "R1"...domain server (10.10.10.1)
+% Unrecognized host or address or protocol not running.
+
+R3#conf t
+Enter configuration commands, one per line.  End with CNTL/Z.
+R3(config)#no ip name-server 10.10.10.1
+R3(config)#ip name-server 10.10.10.10
+R3(config)#do ping R1
+Translating "R1"...domain server (10.10.10.10)
+Type escape sequence to abort.
+Sending 5, 100-byte ICMP Echos to 10.10.10.1, timeout is 2 seconds:
+!!!!!
+Success rate is 100 percent (5/5), round-trip min/avg/max = 0/2/9 ms
+```
+
+## Configuration management
+
+### Filter the running configuration by section
+
+The full running configuration is long, so finding one setting means scrolling through every line. Pipe `show running-config` to `section` to display only the lines that match a pattern, along with any indented lines under them. The pattern can match anywhere in a line:
+
+```text
+R1#sh run | section version
+version 15.1
+ version 2
+ip flow-export version 9
+R1#sh run | section interface
+interface FastEthernet0/0
+ ip address 10.0.0.1 255.255.255.0
+ duplex auto
+ speed auto
+ shutdown
+interface FastEthernet0/1
+ ip address 10.0.1.1 255.255.255.0
+ duplex auto
+ speed auto
+interface FastEthernet1/0
+ ip address 10.0.2.1 255.255.255.0
+ duplex auto
+ speed auto
+interface FastEthernet1/1
+ bandwidth 10000
+ ip address 10.0.3.1 255.255.255.0
+ duplex auto
+ speed auto
+interface Vlan1
+ no ip address
+ shutdown
+```
+
+- `section version` matches three lines: the IOS version (`version 15.1`), the RIP version under `router rip` (` version 2`), and the NetFlow export version (`ip flow-export version 9`). The indented ` version 2` line appears without its parent `router rip` line, so you need to know where it belongs.
+- `section interface` matches each `interface` line and displays every command configured under it. This is a quick way to check addresses, shutdown state, and other settings for all interfaces at once.
+
+### Reset a router and save its configuration
 
 Run `show running-config | exclude !` to view the running configuration without the `!` separator lines. The `exclude` filter hides every line that contains the string you specify, so the output is shorter and easier to scan:
 
@@ -583,7 +1112,45 @@ Building configuration...
 [OK]
 ```
 
-## Recover a lost enable password
+### Back up the configuration to flash and a TFTP server
+
+Back up the configuration before you make major changes so you can restore it if something goes wrong. You can save a copy to the router's flash memory or to a server on the network.
+
+Run `copy run flash` to save the running configuration as a file in flash. At the prompt, enter a filename. Then run `show flash` to confirm that the file exists. The output lists each file with its size in bytes. Here, `bak1` is 722 bytes, and the IOS image `c2900-universalk9-mz.SPA.151-4.M4.bin` is stored in the same directory:
+
+```text
+R1#copy run flash
+Destination filename [running-config]? bak1
+Building configuration...
+[OK]
+R1#show flash
+
+System flash directory:
+File  Length   Name/status
+  6   722      bak1
+  3   33591768 c2900-universalk9-mz.SPA.151-4.M4.bin
+  4   696      demo
+  5   722      running-config
+  2   28282    sigdef-category.xml
+  1   227537   sigdef-default.xml
+[33849727 bytes used, 221894273 available, 255744000 total]
+249856K bytes of processor board System flash (Read/Write)
+```
+
+A backup in flash is lost if the router fails. To keep a copy off the router, run `copy start tftp` to send the startup configuration to a Trivial File Transfer Protocol (TFTP) server. Enter the server's address and a filename. The router suggests `R1-confg` as the default name. This example saves the file as `bak2` on the server at 10.10.10.10:
+
+```text
+R1#copy start tftp
+Address or name of remote host []? 10.10.10.10
+Destination filename [R1-confg]? bak2
+
+Writing startup-config....!!
+[OK - 722 bytes]
+
+722 bytes copied in 3.028 secs (238 bytes/sec)
+```
+
+### Recover a lost enable password
 
 If you lose the enable password, you can't enter privileged EXEC mode. To recover access without losing the saved configuration, you change the **configuration register** so the router ignores the startup configuration at boot. The configuration register is a 16-bit value that controls how the router boots. You then load the saved configuration, remove or replace the password, and set the register back to its default.
 
@@ -598,7 +1165,7 @@ These are the general steps:
 7. Set the configuration register back to `0x2102`.
 8. Save the configuration and reload.
 
-### How the configuration register controls booting
+#### How the configuration register controls booting
 
 | Value    | Boot behavior                                      |
 | -------- | -------------------------------------------------- |
@@ -608,7 +1175,7 @@ These are the general steps:
 
 The last hex digit is the boot field. A `0` boots the router into ROMMON. The `4` in `0x2142` tells the router to ignore the startup configuration in NVRAM.
 
-### Set a password to recover
+#### Set a password to recover
 
 This example first sets an enable secret and saves it, so there's a password to recover. The `do` prefix runs a privileged EXEC command from configuration mode:
 
@@ -620,7 +1187,7 @@ Building configuration...
 [OK]
 ```
 
-### Boot into ROMMON
+#### Boot into ROMMON
 
 Set the configuration register to `0x2120` and reload. The router boots into **ROMMON** (ROM monitor), a minimal environment that runs before IOS loads. On a real router you're locked out of, you can't run `config-register`. Instead, you send a break signal from the console during boot to reach ROMMON:
 
@@ -633,7 +1200,7 @@ R1#
 R1#reload
 ```
 
-### Bypass the startup configuration
+#### Bypass the startup configuration
 
 In ROMMON, `confreg 0x2142` sets the register to ignore the startup configuration, and `reset` restarts the router. IOS boots with a blank running configuration, so the router starts the initial configuration dialog. Answer `no`:
 
@@ -709,7 +1276,7 @@ line vty 0 4
 end
 ```
 
-### Restore the saved configuration
+#### Restore the saved configuration
 
 Run `copy start run` to load the startup configuration into the running configuration. The prompt changes to `R1` because the router applies the saved hostname:
 
@@ -751,7 +1318,7 @@ interface GigabitEthernet0/0
  shutdown
 ```
 
-### Remove the password and restore the register
+#### Remove the password and restore the register
 
 Bring up G0/0 with `no shutdown`, then remove the forgotten password with `no enable secret`. IOS accepts the global command from interface configuration mode and returns you to global configuration mode. Set the configuration register back to `0x2102` so the router loads the startup configuration on the next boot. If you leave it at `0x2142`, the router ignores the saved configuration every time it reloads. Save the configuration and reload:
 
@@ -780,7 +1347,7 @@ R1#reload
 Proceed with reload? [confirm]
 ```
 
-### Verify the recovery
+#### Verify the recovery
 
 After the reload, R1 loads its saved configuration. The `enable` command doesn't prompt for a password, the running configuration has no enable secret, and G0/0 is up/up. The `NVRAM` method shows that G0/0 got its address from the startup configuration:
 
@@ -808,45 +1375,9 @@ Interface              IP-Address      OK? Method Status                Protocol
 GigabitEthernet0/0     10.10.10.1      YES NVRAM  up                    up 
 ```
 
-## Back up the configuration to flash and a TFTP server
+## IOS image management
 
-Back up the configuration before you make major changes so you can restore it if something goes wrong. You can save a copy to the router's flash memory or to a server on the network.
-
-Run `copy run flash` to save the running configuration as a file in flash. At the prompt, enter a filename. Then run `show flash` to confirm that the file exists. The output lists each file with its size in bytes. Here, `bak1` is 722 bytes, and the IOS image `c2900-universalk9-mz.SPA.151-4.M4.bin` is stored in the same directory:
-
-```text
-R1#copy run flash
-Destination filename [running-config]? bak1
-Building configuration...
-[OK]
-R1#show flash
-
-System flash directory:
-File  Length   Name/status
-  6   722      bak1
-  3   33591768 c2900-universalk9-mz.SPA.151-4.M4.bin
-  4   696      demo
-  5   722      running-config
-  2   28282    sigdef-category.xml
-  1   227537   sigdef-default.xml
-[33849727 bytes used, 221894273 available, 255744000 total]
-249856K bytes of processor board System flash (Read/Write)
-```
-
-A backup in flash is lost if the router fails. To keep a copy off the router, run `copy start tftp` to send the startup configuration to a Trivial File Transfer Protocol (TFTP) server. Enter the server's address and a filename. The router suggests `R1-confg` as the default name. This example saves the file as `bak2` on the server at 10.10.10.10:
-
-```text
-R1#copy start tftp
-Address or name of remote host []? 10.10.10.10
-Destination filename [R1-confg]? bak2
-
-Writing startup-config....!!
-[OK - 722 bytes]
-
-722 bytes copied in 3.028 secs (238 bytes/sec)
-```
-
-## Restore a deleted IOS image from a TFTP server
+### Restore a deleted IOS image from a TFTP server
 
 The router loads IOS from an image file in flash. If that file is deleted or corrupted, the router can't boot IOS and stops at **ROMMON** (ROM monitor), a minimal environment with no IOS commands and no interface configuration. ROMMON's `tftpdnld` command downloads an IOS image from a TFTP server and writes it to flash. To use it, you need a copy of the image on a TFTP server before the failure happens.
 
@@ -859,7 +1390,7 @@ These are the general steps:
 5. Run `tftpdnld` to download the image to flash.
 6. Run `reset` to boot the restored image.
 
-### Back up the configuration
+#### Back up the configuration
 
 Save the running configuration to flash as `Backup-1`:
 
@@ -885,7 +1416,7 @@ Writing startup-config....!!
 698 bytes copied in 3.007 secs (242 bytes/sec)
 ```
 
-### Back up the IOS image
+#### Back up the IOS image
 
 Run `show flash` to find the IOS image filename. Here it's `c2900-universalk9-mz.SPA.151-4.M4.bin`. Then run `copy flash tftp` and enter the source filename, the server address, and the destination filename. Press Enter at the destination prompt to keep the original name:
 
@@ -906,7 +1437,7 @@ Destination filename [c2900-universalk9-mz.SPA.151-
 4.M4.bin]?
 ```
 
-### Delete the image and reload
+#### Delete the image and reload
 
 This lab deletes the IOS image to simulate a lost or corrupted file. After the reload, the router finds no bootable image and stops at the `rommon 1 >` prompt:
 
@@ -924,7 +1455,7 @@ image.
 rommon 1 >
 ```
 
-### Set the ROMMON variables
+#### Set the ROMMON variables
 
 ROMMON doesn't read the IOS configuration, so it doesn't know the router's IP address or where the TFTP server is. You supply that information with environment variables. Set each one with `VARIABLE=value`:
 
@@ -938,7 +1469,7 @@ ROMMON doesn't read the IOS configuration, so it doesn't know the router's IP ad
 
 The TFTP server is on the router's own subnet, so the router reaches it directly and doesn't use the gateway. This example sets `DEFAULT_GATEWAY` to the router's own address.
 
-### Download the image with tftpdnld
+#### Download the image with tftpdnld
 
 Run `tftpdnld`. ROMMON lists the variables so you can check them, then warns that the command erases all data on flash. Enter `y` to continue:
 
@@ -960,7 +1491,7 @@ be lost!
 Do you wish to continue? y/n: [n]: y
 ```
 
-### Boot the restored image
+#### Boot the restored image
 
 After the download finishes, run `reset` to restart the router. The router boots the restored IOS image from flash:
 
@@ -968,7 +1499,7 @@ After the download finishes, run `reset` to restart the router. The router boots
 rommon 8 > reset
 ```
 
-## Upgrade the IOS image on a switch
+### Upgrade the IOS image on a switch
 
 To upgrade a switch, copy the new IOS image from a TFTP server to flash, point the switch at the new image, and reload. Run `show version` before and after the upgrade to confirm which version the switch runs.
 

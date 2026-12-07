@@ -115,6 +115,50 @@ SW1(config)#do sh running-config | include default-gateway
 ip default-gateway 10.10.10.2
 ```
 
+### Set a default gateway on a router or switch
+
+A device can send traffic directly only to hosts in its own connected subnets. To reach any other subnet, it needs a route or a default gateway. Without one, the device can't reply to a host on another subnet, so remote management and pings from other subnets fail. Layer 2 switches and routers set the default gateway with different commands.
+
+#### Set the default gateway on a Layer 2 switch
+
+A Layer 2 switch doesn't route, so it has no routing table to hold a default route. Run `ip default-gateway <address>` in global configuration mode instead. The address must be a router in the same subnet as the switch's management SVI. In this example, SW1's management address is 10.10.10.10/24, and its gateway is R2 at 10.10.10.2. To verify the setting, run `show running-config | include default-gateway`.
+
+```text
+SW1(config)#ip default-gateway 10.10.10.2
+SW1(config)#do sh running-config | include default-gateway
+ip default-gateway 10.10.10.2
+```
+
+A Layer 2 switch holds only one default gateway. If you run `ip default-gateway` again with a different address, the new address replaces the old one. To protect the switch against a gateway failure, point it at a **virtual IP address** that two routers share with a **first hop redundancy protocol (FHRP)**, such as HSRP (Cisco-proprietary) or VRRP (open standard). If the active router fails, the standby router takes over the same address, so the switch's gateway setting doesn't change. A Layer 3 switch with IP routing enabled uses default routes, like a router.
+
+#### Set the default gateway on a router
+
+A router uses a **default route** instead of `ip default-gateway`. A default route matches every destination (0.0.0.0/0), so the router uses it only when no more specific route matches. Run `ip route 0.0.0.0 0.0.0.0 <next-hop>` in global configuration mode. This example points R1's default route to the ISP at 203.0.113.2.
+
+```text
+R1(config)# ip route 0.0.0.0 0.0.0.0 203.0.113.2
+```
+
+The next hop is the IP address of a neighboring router's interface on a subnet that's directly connected to this router. It's the first router on the path, not the router closest to the ISP. R1 connects to the ISP, so its next hop is the ISP router's address on that link, 203.0.113.2. A router farther from the ISP uses the address of its neighbor's interface on their shared link. That neighbor needs its own route toward the ISP, so every router on the path needs a route.
+
+Run `show ip route static` to verify the route. The `Gateway of last resort` line shows the next hop, and the `*` next to `S` marks the default route as the candidate default.
+
+```text
+R1# show ip route static
+Codes: L - local, C - connected, S - static, R - RIP, M - mobile, B - BGP
+. . .
+       ia - IS-IS inter area, * - candidate default, U - per-user static route
+. . .
+Gateway of last resort is 203.0.113.2 to network 0.0.0.0
+S*    0.0.0.0/0 [1/0] via 203.0.113.2
+S     192.168.2.0/24 [1/0] via 192.168.12.2
+S     192.168.3.0/24 [1/0] via 192.168.13.2
+```
+
+A router can have more than one default route. If two default routes have the same AD, the router adds both to the routing table and load-balances traffic across them. If they have different ADs, the router uses the route with the lower AD. The other route becomes a floating backup that takes over only when the primary route leaves the routing table.
+
+On Ethernet, a primary static route usually leaves the table only when its exit interface goes down. If the next-hop router fails but the link stays up, the primary route stays in the table and the router keeps sending traffic to the failed router. To detect that failure, track the next hop with IP SLA, which is a CCNP-level topic.
+
 ### Configure a DNS server
 
 Run `ip name-server <ip-address>` in global configuration mode to set the DNS server that the router queries to resolve hostnames. With a DNS server configured, you can use hostnames instead of IP addresses in commands such as `ping` and `telnet`.
@@ -412,7 +456,76 @@ Router(config)#no ip route 10.1.2.0 255.255.255.0 f0/0 10.0.0.2
 Router(config)#no ip route 10.1.3.0 255.255.255.0 f0/0 10.0.0.2
 ```
 
-## Dynamic routing
+### Add floating static routes as a backup
+
+A **floating static route** is a static route with an administrative distance higher than the dynamic routing protocol's, so the router uses it only when the dynamic route disappears. A static route normally has an AD of 1 and always wins. To make one float, add the AD as the last argument of `ip route`. An AD of 95 is higher than EIGRP's 90, so EIGRP routes take priority while EIGRP is up.
+
+Each router below gets a /16 summary route toward the other half of the network. If EIGRP fails, traffic still has a path:
+
+```text
+R1(config)#ip route 10.1.0.0 255.255.0.0 10.0.3.2 95
+R2(config)#ip route 10.0.0.0 255.255.0.0 10.1.0.1 95
+R3(config)#ip route 10.0.0.0 255.255.0.0 10.1.1.1 95
+R4(config)#ip route 10.0.0.0 255.255.0.0 10.1.3.2 95
+R5(config)#ip route 10.0.0.0 255.255.0.0 10.0.3.1 95
+R5(config)#ip route 10.1.0.0 255.255.0.0 10.1.3.1 95
+```
+
+In privileged EXEC mode, run `show ip route` on R1 to check the result:
+
+```text
+R1#sh ip route
+Codes: L - local, C - connected, S - static, R - RIP, M - mobile, B - BGP
+D - EIGRP, EX - EIGRP external, O - OSPF, IA - OSPF inter area
+N1 - OSPF NSSA external type 1, N2 - OSPF NSSA external type 2
+E1 - OSPF external type 1, E2 - OSPF external type 2
+i - IS-IS, su - IS-IS summary, L1 - IS-IS level-1, L2 - IS-IS level-2
+ia - IS-IS inter area, * - candidate default, U - per-user static route
+o - ODR, P - periodic downloaded static route, H - NHRP, l - LISP
++ - replicated route, % - next hop override
+Gateway of last resort is not set
+10.0.0.0/8 is variably subnetted, 13 subnets, 3 masks
+C 10.0.0.0/24 is directly connected, FastEthernet0/0
+L 10.0.0.1/32 is directly connected, FastEthernet0/0
+C 10.0.1.0/24 is directly connected, FastEthernet0/1
+L 10.0.1.1/32 is directly connected, FastEthernet0/1
+C 10.0.2.0/24 is directly connected, FastEthernet1/0
+L 10.0.2.1/32 is directly connected, FastEthernet1/0
+C 10.0.3.0/24 is directly connected, FastEthernet1/1
+L 10.0.3.1/32 is directly connected, FastEthernet1/1
+S 10.1.0.0/16 [95/0] via 10.0.3.2
+D 10.1.0.0/24 [90/30720] via 10.0.0.2, 00:04:48, FastEthernet0/0
+D 10.1.1.0/24 [90/33280] via 10.0.0.2, 00:04:45, FastEthernet0/0
+D 10.1.2.0/24 [90/35840] via 10.0.0.2, 00:04:41, FastEthernet0/0
+D 10.1.3.0/24 [90/266240] via 10.0.0.2, 00:03:02, FastEthernet0/0
+```
+
+The static route shows `[95/0]`: an AD of 95 and a metric of 0. It appears in the table next to the EIGRP routes because it has a different prefix length. The router compares AD only between routes to the same prefix. For a packet to a host in 10.1.1.0/24, the router uses the longest prefix match, so the EIGRP /24 route wins and traffic goes out Fa0/0. If EIGRP loses its /24 routes, the /16 static route still matches, and traffic goes to 10.0.3.2 out Fa1/1 instead.
+
+The heading now reads 13 subnets and 3 masks because the /16 route adds a third mask length to the /24 and /32 routes.
+
+## RIP
+
+### Configure RIP on a network
+
+To configure RIP on a network, complete these steps. The workflows that follow show each step in detail.
+
+1. On each router, run `router rip` to start the RIP process.
+2. Run `version 2` so the router sends classless updates to 224.0.0.9.
+3. Run `no auto-summary` so the router advertises its subnets instead of summarizing them to the classful network.
+4. Run `network <classful-network>` for each classful network that contains the router's interfaces. RIP sends updates out those interfaces and advertises their connected subnets.
+5. On the router that connects to the ISP, run `passive-interface <interface>` on the ISP-facing interface. Add a `network` command for the ISP link's subnet if you want the internal routers to learn it.
+6. On the same router, configure a default route to the ISP with `ip route 0.0.0.0 0.0.0.0 <isp-address>`. Then run `default-information originate` to advertise a default route to the other RIP routers.
+7. In privileged EXEC mode, run `show ip route rip` to verify the routes each router learned from RIP.
+8. Run `show ip rip database` to see every route RIP knows, including routes that aren't in the routing table.
+9. To watch updates as they're sent and received, run `debug ip rip`. Run `undebug all` when you finish.
+
+```text
+R1(config)#router rip
+R1(config-router)#version 2
+R1(config-router)#no auto-summary
+R1(config-router)#network 10.0.0.0
+```
 
 ### Configure RIP and debug its updates
 
@@ -599,6 +712,36 @@ R2 learns every remote route from a single neighbor, 10.1.0.1, on Fa0/1. Subnet 
 
 `is possibly down` means that RIP has marked 10.1.3.0/24 as unreachable and placed it in **holddown**. During holddown, RIP ignores updates for the route with a worse metric, which prevents the router from accepting bad information about a failed network while the topology converges.
 
+### Stop RIP updates toward the default gateway
+
+Run `passive-interface <interface>` under the RIP process on the interface that faces the default gateway. The router stops sending RIP updates out that interface, so the ISP doesn't learn your internal routes. RIP still advertises the interface's subnet to your internal routers if a `network` command matches it. In this example, R4 connects to the ISP on Fa1/1 (203.0.113.0/24).
+
+```text
+R4(config)#router rip
+R4(config-router)#passive-interface f1/1
+R4(config-router)#network 203.0.113.0
+```
+
+The `network 203.0.113.0` command enables RIP on Fa1/1 and adds 203.0.113.0/24 to R4's updates, so your internal routers learn a route to the ISP link. Without `passive-interface f1/1`, that same command would also make R4 send RIP updates out Fa1/1 to the ISP. The two commands work together: the subnet is advertised inside your network, but no updates leave toward the ISP. The order of the two commands doesn't matter.
+
+A passive interface behaves differently in RIP than in EIGRP and OSPF:
+
+- **RIP:** The interface stops sending updates but still receives and processes them. RIP has no hellos or neighbor adjacencies.
+- **EIGRP and OSPF:** The interface stops sending hellos, so no neighbor forms and the routers exchange no routes.
+
+You can also leave the interface's subnet out of every `network` command. RIP then doesn't run on the interface at all, so it doesn't send or receive updates there. RIP also doesn't advertise that subnet to your internal routers. Use `passive-interface` when you still want the subnet advertised.
+
+If most interfaces should be passive, run `passive-interface default` to make every interface passive. Then run `no passive-interface <interface>` on each internal link that needs to exchange RIP updates.
+
+### Advertise a default route with RIP
+
+Run `default-information originate` under the RIP process on the router that connects to the ISP. That router advertises a default route to the other RIP routers, so they can reach the internet without a static default route on each one. In this example, R4 is the edge router and advertises the default route to the internal routers. RIP advertises the default route even if R4 has no default route of its own. R4 still needs one to forward that traffic to the ISP, such as `ip route 0.0.0.0 0.0.0.0 <isp-address>`.
+
+```text
+R4(config)#router rip
+R4(config-router)#default-information originate
+```
+
 ### Turn off debugging
 
 Debugging uses CPU, and on a busy router the output can flood the console. Turn it off when you finish. In privileged EXEC mode, run `no debug ip rip` to turn off RIP debugging only, or run `undebug all` to turn off every active debug:
@@ -607,6 +750,8 @@ Debugging uses CPU, and on a busy router the output can flood the console. Turn 
 R1#no debug ip rip
 R1#undebug all
 ```
+
+## OSPF
 
 ### Enable OSPF on a router
 
@@ -659,6 +804,162 @@ The columns describe each LSA:
 - **Checksum:** Detects corruption in the LSA contents.
 - **Link count:** The number of links that the router describes in its Type 1 LSA.
 
+### Set the OSPF reference bandwidth
+
+OSPF calculates each interface's cost from the **reference bandwidth** divided by the interface bandwidth. The default reference bandwidth is 100 Mbps, so every interface of 100 Mbps or faster gets a cost of 1. FastEthernet, GigabitEthernet, and 10 Gigabit Ethernet links all look the same to OSPF, so it can't prefer a faster path. Run `auto-cost reference-bandwidth <mbps>` under the OSPF process to raise the reference bandwidth above your fastest link speed. This example sets it to 100000 Mbps (100 Gbps):
+
+```text
+R1(config)#router ospf 1
+R1(config-router)#auto-cost reference-bandwidth 100000
+% OSPF: Reference bandwidth is changed.
+        Please ensure reference bandwidth is consistent across all routers.
+```
+
+The warning tells you to set the same reference bandwidth on every OSPF router. Each router calculates the cost of its own interfaces, and SPF adds those costs along the path. If routers use different reference bandwidths, their costs aren't comparable, and OSPF can choose a slower path.
+
+To find the cost of a link, divide the reference bandwidth by the interface bandwidth, both in Mbps. IOS drops any fraction, and the lowest possible cost is 1. With a reference bandwidth of 100000 Mbps:
+
+| Link | Bandwidth (Mbps) | Calculation | Cost |
+| --- | --- | --- | --- |
+| FastEthernet | 100 | 100000 / 100 | 1000 |
+| GigabitEthernet | 1000 | 100000 / 1000 | 100 |
+| 10 Gigabit Ethernet | 10000 | 100000 / 10000 | 10 |
+| 100 Gigabit Ethernet | 100000 | 100000 / 100000 | 1 |
+
+Each FastEthernet link now costs 1000, ten times the cost of a GigabitEthernet link. A path of up to nine GigabitEthernet links costs less than one FastEthernet link, so OSPF sends traffic over the faster links. The interface bandwidth comes from the `BW` value in `show interfaces`, which you can change with the `bandwidth` command. To check the cost OSPF uses, run `show ip ospf interface brief` in privileged EXEC mode and read the **Cost** column.
+
+```text
+R1#sh ip ospf int brief
+Interface     PID   Area                     IP Address/Mask          Cost  State  Nbrs F/C
+Fa0/0           1   0                         10.0.0.1/255.255.255.0   1000    DR  0/0
+Fa0/1           1   0                         10.0.1.1/255.255.255.0   1000    DR  0/0
+Fa1/0           1   0                         10.0.2.1/255.255.255.0   1000    DR  0/0
+Fa1/1           1   0                         10.0.3.1/255.255.255.0   1000    DR  0/0
+Lo0             1   0                    192.168.0.1/255.255.255.255   12    WAIT  0/0
+```
+
+Each FastEthernet interface has a cost of 1000, which matches the table. Lo0 has a cost of 12. IOS gives a loopback interface a bandwidth of 8,000,000 Kbps (8000 Mbps), and 100000 / 8000 is 12.5. IOS drops the fraction, so the cost is 12.
+
+Two columns in this output are Packet Tracer display quirks. The **Nbrs F/C** column shows `0/0` on every interface, but `show ip ospf neighbor` confirms full adjacencies on Fa0/0 and Fa1/1. On real IOS, those rows show `1/1`. The **State** column shows `WAIT` for Lo0, but real IOS shows `LOOP` for a loopback interface.
+
+To confirm the neighbors and the cost of a single interface, run `show ip ospf neighbor` and `show ip ospf interface <interface>`:
+
+```text
+R1#sh ip ospf neighbor
+
+
+Neighbor ID     Pri   State           Dead Time   Address         Interface
+192.168.0.2       1   FULL/BDR        00:00:36    10.0.0.2        FastEthernet0/0
+192.168.0.5       1   FULL/BDR        00:00:35    10.0.3.2        FastEthernet1/1
+R1#sh ip ospf int f0/0
+
+FastEthernet0/0 is up, line protocol is up
+  Internet address is 10.0.0.1/24, Area 0
+  Process ID 1, Router ID 192.168.0.1, Network Type BROADCAST, Cost: 1000
+...
+```
+
+R1 has a full adjacency with 192.168.0.2 on Fa0/0 and with 192.168.0.5 on Fa1/1. Each neighbor is the BDR on its link, so R1 is the DR. The `show ip ospf interface` output confirms that Fa0/0 has a cost of 1000.
+
+### Load-balance OSPF routes with interface cost
+
+OSPF installs every path to a destination that ties for the lowest total cost, and load-balances traffic across them. To make two paths tie, run `ip ospf cost <cost>` in interface configuration mode. This command sets the interface's cost directly and overrides the cost that OSPF calculates from the reference bandwidth. OSPF applies an interface's cost to traffic that leaves through it, so the cost changes only the routes that use that interface as an exit.
+
+In this example, R1 reaches 10.1.2.0/24 on R4 over two paths: through R5 out Fa1/1, or through R2 and R3 out Fa0/0. Every link starts with a cost of 1000. Before the change, R1 installs only the path through R5:
+
+```text
+R1#sh ip route
+...
+O       10.1.2.0/24 [110/3000] via 10.0.3.2, 00:02:23, FastEthernet1/1
+...
+```
+
+Raise the cost to 1500 on both ends of the R1-R5 link and the R5-R4 link. Set R1's Fa1/1, R4's Fa1/0, and both of R5's interfaces:
+
+```text
+R1(config)#int f1/1
+R1(config-if)#ip ospf cost 1500
+```
+
+```text
+R4(config)#int f1/0
+R4(config-if)#ip ospf cost 1500
+```
+
+```text
+R5(config)#int f0/0
+R5(config-if)#ip ospf cost 1500
+R5(config-if)#int f1/1
+R5(config-if)#ip ospf cost 1500
+```
+
+The route to 10.1.2.0/24 now has two entries with the same cost of 4000, one through each neighbor:
+
+```text
+R1#sh ip route
+...
+O       10.1.2.0/24 [110/4000] via 10.0.3.2, 00:00:34, FastEthernet1/1
+                    [110/4000] via 10.0.0.2, 00:00:34, FastEthernet0/0
+...
+```
+
+The total cost of each path is the sum of the outgoing interface costs along the way:
+
+| Path | Before | After |
+| --- | --- | --- |
+| Through R5 | R1 Fa1/1 (1000) + R5 to R4 (1000) + R4 to 10.1.2.0 (1000) = **3000** | R1 Fa1/1 (1500) + R5 to R4 (1500) + R4 to 10.1.2.0 (1000) = **4000** |
+| Through R2 and R3 | R1 Fa0/0 (1000) + R2 to R3 (1000) + R3 to R4 (1000) + R4 to 10.1.2.0 (1000) = **4000** | Unchanged = **4000** |
+
+Before the change, the path through R5 costs 3000 and wins. After the change, both paths cost 4000, so R1 installs both and splits traffic between Fa0/0 and Fa1/1. R1's Fa1/1 cost changes only R1's outbound cost. R5's interface toward R4 adds the other 500 that brings the path through R5 to 4000. Setting the cost on both ends of each link also gives traffic in the other direction the same costs, so R4 load-balances its traffic back to R1 the same way.
+
+### Stop OSPF hellos toward the default gateway
+
+Run `passive-interface <interface>` under the OSPF process on the interface that faces the internet. OSPF stops sending hellos out that interface, so it never forms an adjacency with the ISP router and never sends it your internal routes. OSPF still advertises the interface's subnet to your internal routers if a `network` command matches it. In this example, R4 connects to the internet on Fa1/1 (203.0.113.0/24). The `network` command adds that subnet to area 0, so the internal routers learn a route to the ISP link.
+
+```text
+R4(config)#router ospf 1
+R4(config-router)#passive-interface f1/1
+R4(config-router)#network 203.0.113.0 0.0.0.255 area 0
+```
+
+The order of the two commands doesn't matter. Without `passive-interface f1/1`, the `network` command would also make R4 send hellos out Fa1/1 to the ISP.
+
+### Advertise a default route with OSPF
+
+To give every OSPF router internet access, configure a default route on the router that connects to the ISP and advertise it into OSPF. First, add a static default route that points to the ISP. Then run `default-information originate` under the OSPF process. In this example, R4 sends internet traffic to the ISP router at 203.0.113.2:
+
+```text
+R4(config)#ip route 0.0.0.0 0.0.0.0 203.0.113.2
+R4(config)#router ospf 1
+R4(config-router)#default-information originate
+```
+
+R4 now advertises a default route to every router in the OSPF domain, so all OSPF routers have internet access. Each internal router learns the route as `O*E2 0.0.0.0/0` and forwards internet traffic toward R4. R4 then sends that traffic to 203.0.113.2.
+
+Run `sh ip route` on an internal router to verify. On R1, the gateway of last resort is now set:
+
+```text
+R1#sh ip route
+...
+Gateway of last resort is 10.0.3.2 to network 0.0.0.0
+...
+O    203.0.113.0/24 [110/4000] via 10.0.3.2, 00:00:32, FastEthernet1/1
+                    [110/4000] via 10.0.0.2, 00:00:32, FastEthernet0/0
+O*E2 0.0.0.0/0 [110/1] via 10.0.3.2, 00:00:32, FastEthernet1/1
+               [110/1] via 10.0.0.2, 00:00:32, FastEthernet0/0
+```
+
+The output shows the following:
+
+- `O*E2`: `O` means OSPF, `*` marks the candidate default route, and `E2` means OSPF external type 2. The route is external because R4 injected it from a static route, not from an OSPF network.
+- `[110/1]`: OSPF's administrative distance is 110. An E2 route keeps the metric that the originating router assigned, which is 1 by default, and OSPF doesn't add the internal cost to reach R4.
+- Two next hops: Both paths to R4 cost 3000, through R5 (1500 + 1500) and through R2 and R3 (1000 + 1000 + 1000). R1 installs both and load-balances internet traffic across Fa1/1 and Fa0/0.
+- `203.0.113.0/24`: The ISP link's subnet, which R4 advertises because of the `network` command in the previous workflow. It costs 4000 through either path: 3000 to reach R4 plus R4's Fa1/1 cost of 1000.
+
+If the `O*E2` route doesn't appear, check `show ip route static` on R4. R4 installs its static default route only if it can reach the next hop. If R4's ISP-facing interface has no IP address, R4 has no default route and OSPF has nothing to advertise.
+
+Unlike RIP, OSPF advertises the default route only while R4 has a default route in its own routing table. If R4 loses its static default route, OSPF stops advertising it. To advertise the default route even when R4 has none, run `default-information originate always`.
+
 ### Remove OSPF from a router
 
 To stop running OSPF on a router, add `no` before the command that started the process. The process ID must match the one you configured. Removing the process also deletes every command under it, such as its `network` statements. The router drops its OSPF neighbor adjacencies and removes its OSPF-learned routes from the routing table:
@@ -666,6 +967,8 @@ To stop running OSPF on a router, add `no` before the command that started the p
 ```text
 R3(config)#no router ospf 1
 ```
+
+## EIGRP
 
 ### Configure EIGRP and verify its routes
 
@@ -716,62 +1019,30 @@ D       10.1.3.0/24 [90/289280] via 10.0.0.2, 00:00:41, FastEthernet0/0
 
 The metric to 10.1.3.0/24 is 289280, far higher than the other routes. The path to that subnet includes a link with lower bandwidth or higher delay than the other paths.
 
-### Remove RIP and EIGRP from a router
+### View EIGRP neighbors
 
-To remove a routing protocol, add `no` before the command that started it. RIP runs a single process with no number, so `no router rip` is enough. EIGRP needs the AS number you configured. Each command deletes the protocol's configuration, including its `network` statements, and removes the routes the router learned from that protocol:
-
-```text
-R5(config)#no router rip
-R5(config)#no router eigrp 100
-```
-
-### Add floating static routes as a backup
-
-A **floating static route** is a static route with an administrative distance higher than the dynamic routing protocol's, so the router uses it only when the dynamic route disappears. A static route normally has an AD of 1 and always wins. To make one float, add the AD as the last argument of `ip route`. An AD of 95 is higher than EIGRP's 90, so EIGRP routes take priority while EIGRP is up.
-
-Each router below gets a /16 summary route toward the other half of the network. If EIGRP fails, traffic still has a path:
+Run `show ip eigrp neighbors` to list the routers that formed an EIGRP adjacency with this router. Use it to confirm that EIGRP is running between two routers before you check for missing routes. In this example, R1 has two neighbors: 10.0.0.2 on Fa0/0 and 10.0.3.2 on Fa1/1. These are the same next hops that appear in R1's EIGRP routes.
 
 ```text
-R1(config)#ip route 10.1.0.0 255.255.0.0 10.0.3.2 95
-R2(config)#ip route 10.0.0.0 255.255.0.0 10.1.0.1 95
-R3(config)#ip route 10.0.0.0 255.255.0.0 10.1.1.1 95
-R4(config)#ip route 10.0.0.0 255.255.0.0 10.1.3.2 95
-R5(config)#ip route 10.0.0.0 255.255.0.0 10.0.3.1 95
-R5(config)#ip route 10.1.0.0 255.255.0.0 10.1.3.1 95
+R1#show ip eigrp neighbors
+IP-EIGRP neighbors for process 100
+H   Address         Interface      Hold Uptime    SRTT   RTO   Q   Seq
+                                   (sec)          (ms)        Cnt  Num
+0   10.0.0.2        Fa0/0          14   00:34:36  40     1000  0   75
+1   10.0.3.2        Fa1/1          13   00:34:06  40     1000  0   29
 ```
 
-In privileged EXEC mode, run `show ip route` on R1 to check the result:
+The columns show the following:
 
-```text
-R1#sh ip route
-Codes: L - local, C - connected, S - static, R - RIP, M - mobile, B - BGP
-D - EIGRP, EX - EIGRP external, O - OSPF, IA - OSPF inter area
-N1 - OSPF NSSA external type 1, N2 - OSPF NSSA external type 2
-E1 - OSPF external type 1, E2 - OSPF external type 2
-i - IS-IS, su - IS-IS summary, L1 - IS-IS level-1, L2 - IS-IS level-2
-ia - IS-IS inter area, * - candidate default, U - per-user static route
-o - ODR, P - periodic downloaded static route, H - NHRP, l - LISP
-+ - replicated route, % - next hop override
-Gateway of last resort is not set
-10.0.0.0/8 is variably subnetted, 13 subnets, 3 masks
-C 10.0.0.0/24 is directly connected, FastEthernet0/0
-L 10.0.0.1/32 is directly connected, FastEthernet0/0
-C 10.0.1.0/24 is directly connected, FastEthernet0/1
-L 10.0.1.1/32 is directly connected, FastEthernet0/1
-C 10.0.2.0/24 is directly connected, FastEthernet1/0
-L 10.0.2.1/32 is directly connected, FastEthernet1/0
-C 10.0.3.0/24 is directly connected, FastEthernet1/1
-L 10.0.3.1/32 is directly connected, FastEthernet1/1
-S 10.1.0.0/16 [95/0] via 10.0.3.2
-D 10.1.0.0/24 [90/30720] via 10.0.0.2, 00:04:48, FastEthernet0/0
-D 10.1.1.0/24 [90/33280] via 10.0.0.2, 00:04:45, FastEthernet0/0
-D 10.1.2.0/24 [90/35840] via 10.0.0.2, 00:04:41, FastEthernet0/0
-D 10.1.3.0/24 [90/266240] via 10.0.0.2, 00:03:02, FastEthernet0/0
-```
-
-The static route shows `[95/0]`: an AD of 95 and a metric of 0. It appears in the table next to the EIGRP routes because it has a different prefix length. The router compares AD only between routes to the same prefix. For a packet to a host in 10.1.1.0/24, the router uses the longest prefix match, so the EIGRP /24 route wins and traffic goes out Fa0/0. If EIGRP loses its /24 routes, the /16 static route still matches, and traffic goes to 10.0.3.2 out Fa1/1 instead.
-
-The heading now reads 13 subnets and 3 masks because the /16 route adds a third mask length to the /24 and /32 routes.
+- **H:** The handle, which numbers neighbors in the order the router learned them, starting at 0.
+- **Address:** The neighbor's IP address on the shared link.
+- **Interface:** The local interface that connects to the neighbor.
+- **Hold:** The seconds left before R1 declares the neighbor down. Each hello from the neighbor resets the timer.
+- **Uptime:** How long the adjacency has been up.
+- **SRTT:** The smooth round-trip time, in milliseconds. It's the average time the neighbor takes to acknowledge a reliable EIGRP packet.
+- **RTO:** The retransmission timeout, in milliseconds. R1 waits this long for an acknowledgment before it resends a reliable packet.
+- **Q Cnt:** The number of EIGRP packets waiting to be sent to the neighbor. A value that stays above 0 points to a problem on the link.
+- **Seq Num:** The sequence number of the last reliable packet that R1 received from the neighbor.
 
 ### Advertise a loopback interface with EIGRP
 
@@ -819,31 +1090,6 @@ D 192.168.0.5/32 [90/386560] via 10.0.3.2, 00:00:17, FastEthernet1/1
 
 The 192.168.0.0/32 heading now lists 5 subnets. R1's own loopback stays a connected (`C`) route. The other four /32 routes are EIGRP (`D`) routes to the loopbacks on the other routers, which means those routers also advertise their loopbacks into EIGRP. R1 sends traffic for 192.168.0.2, 192.168.0.3, and 192.168.0.4 to 10.0.0.2 out Fa0/0. It sends traffic for 192.168.0.5 to 10.0.3.2 out Fa1/1. The loopback routes have higher metrics than the /24 routes because a loopback interface has a default delay of 5000 microseconds, and EIGRP adds that delay to the path's total delay.
 
-### View EIGRP neighbors
-
-Run `show ip eigrp neighbors` to list the routers that formed an EIGRP adjacency with this router. Use it to confirm that EIGRP is running between two routers before you check for missing routes. In this example, R1 has two neighbors: 10.0.0.2 on Fa0/0 and 10.0.3.2 on Fa1/1. These are the same next hops that appear in R1's EIGRP routes.
-
-```text
-R1#show ip eigrp neighbors
-IP-EIGRP neighbors for process 100
-H   Address         Interface      Hold Uptime    SRTT   RTO   Q   Seq
-                                   (sec)          (ms)        Cnt  Num
-0   10.0.0.2        Fa0/0          14   00:34:36  40     1000  0   75
-1   10.0.3.2        Fa1/1          13   00:34:06  40     1000  0   29
-```
-
-The columns show the following:
-
-- **H:** The handle, which numbers neighbors in the order the router learned them, starting at 0.
-- **Address:** The neighbor's IP address on the shared link.
-- **Interface:** The local interface that connects to the neighbor.
-- **Hold:** The seconds left before R1 declares the neighbor down. Each hello from the neighbor resets the timer.
-- **Uptime:** How long the adjacency has been up.
-- **SRTT:** The smooth round-trip time, in milliseconds. It's the average time the neighbor takes to acknowledge a reliable EIGRP packet.
-- **RTO:** The retransmission timeout, in milliseconds. R1 waits this long for an acknowledgment before it resends a reliable packet.
-- **Q Cnt:** The number of EIGRP packets waiting to be sent to the neighbor. A value that stays above 0 points to a problem on the link.
-- **Seq Num:** The sequence number of the last reliable packet that R1 received from the neighbor.
-
 ### Make an interface passive in EIGRP
 
 Run `passive-interface <interface>` under the EIGRP process to stop EIGRP from sending hellos on an interface. A **passive interface** can't form an EIGRP adjacency, but EIGRP still advertises the interface's subnet if a `network` command matches it. Use it on interfaces where no EIGRP neighbors should exist, such as a loopback.
@@ -856,6 +1102,47 @@ R1(config-router)#passive-interface f1/1
 ```
 
 R1 stops exchanging hellos on Fa1/1, so its adjacency with 10.0.3.2 goes down when the hold timer expires.
+
+### Advertise internal networks only with EIGRP
+
+EIGRP runs only on interfaces that a `network` command matches. An interface that no `network` command matches sends no hellos and forms no adjacency, and EIGRP doesn't advertise its subnet. To keep the ISP link out of EIGRP, write `network` commands that match every internal interface but not the ISP-facing one. In this example, R4's internal links are in 10.0.0.0/8 and its loopback is in 192.168.0.0/24. Its ISP link is on Fa1/1 (203.0.113.0/24), which neither wildcard matches.
+
+```text
+R4(config)#router eigrp 100
+R4(config-router)#network 10.0.0.0 0.255.255.255
+R4(config-router)#network 192.168.0.0 0.0.0.255
+```
+
+Choose the `network` commands that match what you want to advertise:
+
+| Goal | Configuration |
+| --- | --- |
+| Advertise internal networks only and leave the ISP link out of EIGRP | Match only internal ranges, as in the example. |
+| Also advertise the ISP link's subnet to internal routers, without sending hellos to the ISP | Add `network 203.0.113.0 0.0.0.255` and `passive-interface f1/1`. |
+| Match every interface with `network 0.0.0.0 255.255.255.255` | Add `passive-interface f1/1` so EIGRP doesn't send hellos to the ISP. |
+
+To verify, run these commands in privileged EXEC mode:
+
+- `show ip eigrp interfaces`: Lists the interfaces that EIGRP runs on. The ISP-facing interface shouldn't appear. Passive interfaces don't appear in this list either.
+- `show ip protocols`: Lists the networks EIGRP routes for and any passive interfaces.
+- `show ip route eigrp` on an internal router: Lists the EIGRP (`D`) routes. Every internal subnet should appear. 203.0.113.0/24 appears only if you advertise the ISP link's subnet.
+
+Internal routers still need a route to the internet. EIGRP has no `default-information originate` command like RIP. Instead, configure a static default route on the edge router and run `redistribute static` under the EIGRP process. Internal routers learn the default route as an external EIGRP route (`D*EX`).
+
+```text
+R4(config)#ip route 0.0.0.0 0.0.0.0 <isp-address>
+R4(config)#router eigrp 100
+R4(config-router)#redistribute static
+```
+
+### Remove RIP and EIGRP from a router
+
+To remove a routing protocol, add `no` before the command that started it. RIP runs a single process with no number, so `no router rip` is enough. EIGRP needs the AS number you configured. Each command deletes the protocol's configuration, including its `network` statements, and removes the routes the router learned from that protocol:
+
+```text
+R5(config)#no router rip
+R5(config)#no router eigrp 100
+```
 
 ## Discovery and troubleshooting
 
@@ -1041,6 +1328,94 @@ Sending 5, 100-byte ICMP Echos to 10.10.10.1, timeout is 2 seconds:
 !!!!!
 Success rate is 100 percent (5/5), round-trip min/avg/max = 0/2/9 ms
 ```
+
+### Fix a missing static route
+
+To fix a missing static route:
+
+1. On the router that can't reach the network, run `show ip route static` to confirm that the route is missing.
+2. Find the neighbor router that has a route to the network.
+3. Run `ip route <network> <mask> <next-hop>` to add a static route that points to that neighbor.
+4. Run `show ip route static` again to confirm that the router added the route.
+
+#### How routers forward packets hop by hop
+
+Each router forwards a packet based only on its own routing table. When a packet arrives, the router looks for a route that matches the destination. If it finds one, it sends the packet to that route's next hop, and the next router repeats the same lookup. If it finds no match and has no **gateway of last resort** (a default route), it drops the packet.
+
+A router can't pass a packet to a neighbor and let the neighbor work out the path. It sends the packet to a neighbor only when a route in its own table points there. With static routing, routers don't share routes with each other, so a neighbor's route doesn't help until you add a matching route on this router. You can mix static and dynamic routes on the same router. In this lab, the routers use only static routes, so you add the missing route by hand.
+
+#### Example: Add R3's route to 10.1.2.0/24
+
+##### Confirm that the route is missing
+
+In this example, R3 has no route to 10.1.2.0/24. Run `sh ip route static` on R3. R3 has static routes to 10.0.0.0/24 through 10.0.3.0/24 and to 10.1.3.0/24, but none to 10.1.2.0/24. A packet for 10.1.2.0/24 matches no route on R3, so R3 drops it before it reaches any other router.
+
+```text
+R3#sh ip route static
+     10.0.0.0/8 is variably subnetted, 9 subnets, 2 masks
+S       10.0.0.0/24 [1/0] via 10.1.0.2
+S       10.0.1.0/24 [1/0] via 10.1.0.2
+S       10.0.2.0/24 [1/0] via 10.1.0.2
+S       10.0.3.0/24 [1/0] via 10.1.0.2
+S       10.1.3.0/24 [1/0] via 10.1.1.1
+```
+
+##### Find the router that has the network
+
+R3 already sends traffic for 10.1.3.0/24 to 10.1.1.1. Run `sh ip route` on that router, R4. R4 has 10.1.2.0/24 as a connected (`C`) network on Fa0/1, and its own address on the link to R3 is 10.1.1.1 (the `L` route on Fa0/0). R4 is the correct next hop for 10.1.2.0/24.
+
+R4 also has static routes back to R3's networks through 10.1.1.2, so replies from 10.1.2.0/24 can return. The only missing piece is R3's route to 10.1.2.0/24.
+
+```text
+R4#sh ip route
+Codes: L - local, C - connected, S - static, R - RIP, M - mobile, B - BGP
+       D - EIGRP, EX - EIGRP external, O - OSPF, IA - OSPF inter area
+       N1 - OSPF NSSA external type 1, N2 - OSPF NSSA external type 2
+       E1 - OSPF external type 1, E2 - OSPF external type 2, E - EGP
+       i - IS-IS, L1 - IS-IS level-1, L2 - IS-IS level-2, ia - IS-IS inter area
+       * - candidate default, U - per-user static route, o - ODR
+       P - periodic downloaded static route
+
+Gateway of last resort is not set
+
+     10.0.0.0/8 is variably subnetted, 11 subnets, 2 masks
+S       10.0.0.0/24 [1/0] via 10.1.1.2
+S       10.0.1.0/24 [1/0] via 10.1.1.2
+S       10.0.2.0/24 [1/0] via 10.1.1.2
+S       10.0.3.0/24 [1/0] via 10.1.1.2
+S       10.1.0.0/24 [1/0] via 10.1.1.2
+C       10.1.1.0/24 is directly connected, FastEthernet0/0
+L       10.1.1.1/32 is directly connected, FastEthernet0/0
+C       10.1.2.0/24 is directly connected, FastEthernet0/1
+L       10.1.2.1/32 is directly connected, FastEthernet0/1
+C       10.1.3.0/24 is directly connected, FastEthernet1/0
+L       10.1.3.1/32 is directly connected, FastEthernet1/0
+     203.0.113.0/24 is variably subnetted, 2 subnets, 2 masks
+C       203.0.113.0/24 is directly connected, FastEthernet1/1
+L       203.0.113.1/32 is directly connected, FastEthernet1/1
+```
+
+##### Add the static route
+
+On R3, add a static route to 10.1.2.0/24 with R4 (10.1.1.1) as the next hop. Then check the static routes again. The table now lists 10 subnets, and the new route `10.1.2.0/24 [1/0] via 10.1.1.1` appears. R3 now sends packets for 10.1.2.0/24 to R4, and R4 delivers them out Fa0/1.
+
+```text
+R3#conf t
+Enter configuration commands, one per line.  End with CNTL/Z.
+R3(config)#ip route 10.1.2.0 255.255.255.0 10.1.1.1
+R3(config)#do sh ip route static
+     10.0.0.0/8 is variably subnetted, 10 subnets, 2 masks
+S       10.0.0.0/24 [1/0] via 10.1.0.2
+S       10.0.1.0/24 [1/0] via 10.1.0.2
+S       10.0.2.0/24 [1/0] via 10.1.0.2
+S       10.0.3.0/24 [1/0] via 10.1.0.2
+S       10.1.2.0/24 [1/0] via 10.1.1.1
+S       10.1.3.0/24 [1/0] via 10.1.1.1
+```
+
+IOS adds a static route to the routing table only if it can reach the next hop. The 10.1.1.1 next hop works because R3 has a connected route to 10.1.1.0/24. If you mistype the next hop, the `ip route` command still appears in the running configuration, but the route doesn't appear in the routing table. To catch this mistake, compare the output of `show running-config | include ip route` with `show ip route static`. A route that appears in the first output but not the second has an unreachable next hop.
+
+R3 now sends both 10.1.2.0/24 and 10.1.3.0/24 to 10.1.1.1. These two /24 networks fit exactly in 10.1.2.0/23, so you can replace both routes with one **summary route**: `ip route 10.1.2.0 255.255.254.0 10.1.1.1`.
 
 ## Configuration management
 

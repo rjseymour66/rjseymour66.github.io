@@ -182,6 +182,66 @@ Codes: UN - unknown, EX - expired, OK - OK, ?? - revalidate
 Host                      Port  Flags      Age Type   Address(es)
 ```
 
+### Configure a router as a DHCP server
+
+A Cisco router can act as a DHCP server and hand out IP addresses, a default gateway, and a DNS server to hosts on its connected subnets. To configure it:
+
+1. Run `ip dhcp excluded-address <first> <last>` in global configuration mode to reserve addresses that the router must never hand out, such as the gateway and any statically addressed servers or printers.
+2. Run `ip dhcp pool <name>` to create a pool and enter DHCP pool configuration mode.
+3. Run `default-router <address>` to set the default gateway that hosts receive.
+4. Run `dns-server <address>` to set the DNS server that hosts receive.
+5. Run `network <network> <mask>` to set the subnet the pool hands out addresses from.
+
+This example reserves 10.10.10.1 through 10.10.10.10 and creates a pool named `ExamplePool` for the 10.10.10.0/24 subnet. Hosts get 10.10.10.1 as their default gateway and 10.10.20.10 as their DNS server:
+
+```text
+R1#conf t
+Enter configuration commands, one per line.  End with CNTL/Z.
+R1(config)#ip dhcp excluded-address 10.10.10.1 10.10.10.10
+R1(config)#ip dhcp pool ExamplePool
+R1(dhcp-config)#default-router 10.10.10.1
+R1(dhcp-config)#dns-server 10.10.20.10
+R1(dhcp-config)#network 10.10.10.0 255.255.255.0
+```
+
+The router hands out addresses from 10.10.10.11 through 10.10.10.254. A DHCP client sends its request as a broadcast, which routers don't forward. The pool serves only hosts on a subnet that the router is directly connected to, unless a router on the host's subnet relays the request.
+
+To verify, run `show ip dhcp binding` after a host gets an address. It lists each leased address and the client that holds it:
+
+```text
+R1#sh ip dhcp binding
+IP address       Client-ID/              Lease expiration        Type
+                 Hardware address
+10.10.10.11      0000.0CA0.A359           --                     Automatic
+10.10.10.12      0002.164E.D116           --                     Automatic
+```
+
+Two hosts leased 10.10.10.11 and 10.10.10.12, the first two addresses after the excluded range. The **Hardware address** column shows each client's MAC address. `Automatic` means the router assigned the address from the pool, not from a manual binding.
+
+### Remove a DHCP server configuration
+
+To stop a router from acting as a DHCP server, remove the pool and the excluded addresses. Add `no` before each command you used to configure them. Run `no ip dhcp excluded-address` with the same address range you excluded, and run `no ip dhcp pool <name>` to delete the pool and all of its settings:
+
+```text
+R1#conf t
+Enter configuration commands, one per line.  End with CNTL/Z.
+R1(config)#no ip dhcp excluded-address 10.10.10.1 10.10.10.10
+R1(config)#no ip dhcp pool ExamplePool
+```
+
+To verify, run `show running-config | section dhcp`. The output no longer includes the `ip dhcp excluded-address` or `ip dhcp pool` lines.
+
+### Relay DHCP requests to a server on another subnet
+
+A DHCP client sends its request as broadcast traffic, and routers don't forward broadcast traffic by default. If the DHCP server is on a different subnet than the hosts, the router drops the requests and the hosts never get an address. In this example, R1 doesn't forward requests from the hosts on 10.10.10.0/24 to the DHCP server at 10.10.20.10, so the router must relay them. Run `ip helper-address <server-address>` on the router interface that faces the hosts. The router then forwards each DHCP broadcast it receives on that interface to the server as a unicast. This example configures R1's Fa0/1, the gateway for the 10.10.10.0/24 hosts, to relay requests to the DHCP server at 10.10.20.10:
+
+```text
+R1(config)#int f0/1
+R1(config-if)#ip helper-address 10.10.20.10
+```
+
+When R1 relays a request, it adds the address of the interface that received it, 10.10.10.1, to the request. The server uses that address to pick the pool for the client's subnet, so the server needs a pool for 10.10.10.0/24.
+
 ## Interfaces
 
 ### Find configured interfaces
@@ -290,6 +350,366 @@ C       192.168.0.1/32 is directly connected, Loopback0
 ```
 
 The last two lines show the new route. The router lists `192.168.0.1/32` as a connected (`C`) route on `Loopback0`. Each physical interface has a connected route for its /24 subnet and a separate local (`L`) /32 route for its own address. The loopback has only the connected route, because its /32 subnet already matches its single address.
+
+### Get an interface IP address from DHCP
+
+A router interface can get its IP address from a DHCP server instead of a static address. ISPs commonly assign the address on the link to a customer's router this way. To make an interface a DHCP client, run `ip address dhcp` in interface configuration mode. This example sets R1's Fa0/0, which is administratively down with no address, to get its address from DHCP:
+
+```text
+R1#sh ip int brief
+Interface              IP-Address      OK? Method Status                Protocol 
+FastEthernet0/0        unassigned      YES unset  administratively down down 
+FastEthernet0/1        10.10.10.1      YES manual up                    up 
+FastEthernet1/0        10.10.20.1      YES manual up                    up 
+FastEthernet1/1        unassigned      YES unset  administratively down down 
+Vlan1                  unassigned      YES unset  administratively down down
+R1#conf t
+Enter configuration commands, one per line.  End with CNTL/Z.
+R1(config)#int f0/0
+R1(config-if)#ip address dhcp
+R1(config-if)#no shutdown
+```
+
+The interface must be up before it can request an address, so run `no shutdown` if the interface is administratively down. To verify, run `show ip interface brief`:
+
+```text
+R1#sh ip int brief
+Interface              IP-Address      OK? Method Status                Protocol 
+FastEthernet0/0        203.0.113.2     YES DHCP   up                    up 
+FastEthernet0/1        10.10.10.1      YES manual up                    up 
+FastEthernet1/0        10.10.20.1      YES manual up                    up 
+FastEthernet1/1        unassigned      YES unset  administratively down down 
+Vlan1                  unassigned      YES unset  administratively down down
+```
+
+Fa0/0 is `up`/`up` with the address 203.0.113.2. The **Method** column shows `DHCP`, which means the router learned the address from a DHCP server. The other interfaces show `manual` because you configured their addresses.
+
+
+### Configure a trunk between switches
+
+A **trunk** carries traffic for multiple VLANs over one link between switches. Before you configure one, run `show interfaces <interface> switchport` to check the port's current mode:
+
+```text
+SW1#sh int g0/1 switchport 
+Name: Gig0/1
+Switchport: Enabled
+Administrative Mode: dynamic auto
+Operational Mode: static access
+Administrative Trunking Encapsulation: dot1q
+Operational Trunking Encapsulation: native
+Negotiation of Trunking: On
+Access Mode VLAN: 1 (default)
+Trunking Native Mode VLAN: 1 (default)
+Voice VLAN: none
+```
+
+- **Administrative Mode: dynamic auto:** the port uses the **Dynamic Trunking Protocol (DTP)** and becomes a trunk only if the other end asks for one. A `dynamic auto` port never asks, so if both ends are `dynamic auto`, the link stays an access link.
+- **Operational Mode: static access:** the port is working as an access port, not a trunk.
+- **Operational Trunking Encapsulation: native:** the port isn't trunking, so it doesn't tag frames.
+- **Negotiation of Trunking: On:** the port sends and answers DTP messages.
+- **Access Mode VLAN: 1:** the port carries only VLAN 1.
+
+To make the port a trunk, run `switchport mode trunk` in interface configuration mode on both ends of the link. Some switches support two trunking encapsulations, ISL and 802.1Q. On those switches, run `switchport trunk encapsulation dot1q` first, because IOS rejects `switchport mode trunk` while the encapsulation is set to negotiate. Switches that support only 802.1Q, like SW1 and SW3 in this example, don't have that command. SW2 needs it on both of its trunk ports:
+
+```text
+SW1(config)#int g0/1
+SW1(config-if)#switch mode trunk
+SW2(config)#int g0/1
+SW2(config-if)#switch trunk encap dot1q
+SW2(config-if)#switch mode trunk
+SW2(config-if)#int g0/2
+SW2(config-if)#switch trunk encap dot1q
+SW2(config-if)#switch mode trunk
+SW3(config)#int g0/2
+SW3(config-if)#switch mode trunk
+```
+
+To verify, run `show interfaces trunk`. Each trunk port appears with its encapsulation, its native VLAN, and the VLANs it carries. You can also run `show interfaces <interface> switchport` again. **Administrative Mode** and **Operational Mode** both show `trunk`.
+
+### Set the VTP domain and mode
+
+The **VLAN Trunking Protocol (VTP)** shares VLAN configuration between switches over trunk links. You create a VLAN once on a switch in **server** mode, and VTP sends it to the other switches in the same **VTP domain**. Run `vtp domain <name>` to set the domain name and `vtp mode <mode>` to set the switch's role. This example sets SW1's domain to `ExampleDomain` and confirms that SW1 is a VTP server:
+
+```text
+SW1#conf t
+Enter configuration commands, one per line.  End with CNTL/Z.
+SW1(config)#vtp domain ExampleDomain
+Changing VTP domain name from NULL to ExampleDomain
+SW1(config)#%SW_VLAN-6-VTP_DOMAIN_NAME_CHG: VTP domain name changed to ExampleDomain.
+
+SW1(config)#vtp mode server
+Device mode already VTP SERVER.
+```
+
+- **from NULL to ExampleDomain:** SW1 had no domain name before this change. The name is case-sensitive, so every switch in the domain must use exactly `ExampleDomain`.
+- **Device mode already VTP SERVER:** server is the default mode, so SW1 was already a server.
+
+VTP has three modes:
+
+| Mode | Creates and changes VLANs | Syncs VLANs from other switches | Forwards VTP messages |
+| --- | --- | --- | --- |
+| Server | Yes | Yes | Yes |
+| Client | No | Yes | Yes |
+| Transparent | Yes, locally only | No | Yes |
+
+Set the mode on each of the other switches. This example makes SW2 transparent:
+
+```text
+SW2#conf t
+Enter configuration commands, one per line.  End with CNTL/Z.
+SW2(config)#vtp mode transparent
+Setting device to VTP TRANSPARENT mode.
+```
+
+This example makes SW3 a client and sets its domain:
+
+```text
+SW3#conf t
+Enter configuration commands, one per line.  End with CNTL/Z.
+SW3(config)#vtp mode client
+Setting device to VTP CLIENT mode.
+SW3(config)#vtp domain ExampleDomain
+Domain name already set to ExampleDomain.
+```
+
+SW3 already had the `ExampleDomain` domain name before you set it. A switch with no domain name takes the domain name from the first VTP advertisement it receives on a trunk, so SW3 learned `ExampleDomain` from the other switches.
+
+To verify, run `show vtp status`. It shows the domain name, the mode, and the **configuration revision** number, which increases each time you change a VLAN on a server.
+
+{{< admonition "Warning" error >}}
+Switches in a VTP domain sync to the VLAN database with the highest configuration revision number. If you connect a switch with a higher revision number and the same domain name, its VLANs overwrite the VLANs on every other switch in the domain, even when it's a client. Ports assigned to deleted VLANs stop forwarding traffic. Before you add a switch to a production domain, reset its revision number to 0. To reset it, set the switch to transparent mode and then back, or change its domain name and then change it back.
+{{< /admonition >}}
+
+### Create and name VLANs
+
+To create a VLAN, run `vlan <id>` in global configuration mode. IOS enters VLAN configuration mode, where `name <name>` gives the VLAN a descriptive name. You can run `vlan <id>` again from VLAN configuration mode to create the next VLAN without returning to global configuration mode. This example creates VLAN 10 for engineering, VLAN 20 for sales, and VLAN 199 for the trunk native VLAN:
+
+```text
+SW1(config)#vlan 10
+SW1(config-vlan)#name Eng
+SW1(config-vlan)#vlan 20
+SW1(config-vlan)#name Sales
+SW1(config-vlan)#vlan 199
+SW1(config-vlan)#name Native
+SW1#
+%SYS-5-CONFIG_I: Configured from console by console
+
+SW1#sh vlan brief
+
+VLAN Name                             Status    Ports
+---- -------------------------------- --------- -------------------------------
+1    default                          active    Fa0/1, Fa0/2, Fa0/3, Fa0/4
+                                                Fa0/5, Fa0/6, Fa0/7, Fa0/8
+                                                Fa0/9, Fa0/10, Fa0/11, Fa0/12
+                                                Fa0/13, Fa0/14, Fa0/15, Fa0/16
+                                                Fa0/17, Fa0/18, Fa0/19, Fa0/20
+                                                Fa0/21, Fa0/22, Fa0/23, Fa0/24
+                                                Gig0/2
+10   Eng                              active    
+20   Sales                            active    
+199  Native                           active 
+```
+
+- **VLANs 10, 20, and 199:** each VLAN is `active` with its new name, but has no ports. A new VLAN has no ports until you assign access ports to it.
+- **VLAN 1:** every access port is still in the default VLAN.
+- **Gig0/1 is missing:** `show vlan brief` lists only access ports, and Gig0/1 is the trunk to SW2.
+
+SW1 is a VTP server, so VTP sends the new VLANs to SW3, the client. SW2 is transparent, so it forwards the VTP messages but doesn't add the VLANs to its own database.
+
+### Assign access ports to a VLAN
+
+An **access port** carries traffic for a single VLAN, usually to an end device like a PC. To assign a port to a VLAN, run `switchport mode access` and then `switchport access vlan <id>` in interface configuration mode. `switchport mode access` makes the port a permanent access port, so it never negotiates a trunk. To configure several ports at once, run `interface range <first>-<last>`. This example puts SW1's Fa0/1 and Fa0/2 in VLAN 10 (Eng) and Fa0/3 in VLAN 20 (Sales):
+
+```text
+SW1#conf t
+Enter configuration commands, one per line.  End with CNTL/Z.
+SW1(config)#int range f0/1-2
+SW1(config-if-range)#switch mode access
+SW1(config-if-range)#switch access vlan 10
+SW1(config-if-range)#int f0/3
+SW1(config-if)#switch mode access
+SW1(config-if)#switch access vlan 20
+```
+
+On SW3, Fa0/1 and Fa0/2 go in VLAN 20 (Sales) and Fa0/3 goes in VLAN 10 (Eng). SW3 is a VTP client, so it learned VLANs 10 and 20 from SW1 and you don't need to create them:
+
+```text
+SW3#conf t
+Enter configuration commands, one per line.  End with CNTL/Z.
+SW3(config)#int range f0/1-2
+SW3(config-if-range)#switch mode access
+SW3(config-if-range)#switch access vlan 20
+SW3(config-if-range)#int f0/3
+SW3(config-if)#switch mode access
+SW3(config-if)#switch access vlan 10
+```
+
+To verify, run `show vlan brief`. Each port appears in the **Ports** column of its new VLAN instead of VLAN 1.
+
+### Change the native VLAN on a trunk
+
+An 802.1Q trunk sends frames in its **native VLAN** without a VLAN tag. The native VLAN is VLAN 1 by default. To change it, run `switchport trunk native vlan <id>` in interface configuration mode on both ends of the trunk. The native VLAN must match on both ends. If it doesn't, untagged frames from one VLAN arrive in a different VLAN on the other switch, and CDP logs a `NATIVE_VLAN_MISMATCH` message. This example sets the native VLAN to 199 on every trunk:
+
+```text
+SW1(config)#int g0/1
+SW1(config-if)#switch trunk native vlan 199
+```
+
+```text
+SW2(config-if)#int g0/2
+SW2(config-if)#switch trunk native vlan 199
+SW2(config-if)#
+%CDP-4-NATIVE_VLAN_MISMATCH: Native VLAN mismatch discovered on GigabitEthernet0/2 (199), with SW3 GigabitEthernet0/2 (1).
+```
+
+```text
+SW3#conf t
+Enter configuration commands, one per line.  End with CNTL/Z.
+SW3(config)#int g0/2
+SW3(config-if)#
+%CDP-4-NATIVE_VLAN_MISMATCH: Native VLAN mismatch discovered on GigabitEthernet0/2 (1), with SW2 GigabitEthernet0/2 (199).
+
+SW3(config-if)#switch trunk native vlan 199
+SW3(config-if)#%SPANTREE-2-UNBLOCK_CONSIST_PORT: Unblocking GigabitEthernet0/2 on VLAN0199. Port consistency restored.
+
+%SPANTREE-2-UNBLOCK_CONSIST_PORT: Unblocking GigabitEthernet0/2 on VLAN0001. Port consistency restored.
+```
+
+The logs show what happens while the two ends of a trunk don't match:
+
+- **`%CDP-4-NATIVE_VLAN_MISMATCH` on SW2:** after you change SW2's Gi0/2, CDP reports that SW2 uses native VLAN 199 and SW3 still uses VLAN 1. SW3 logs the same mismatch from its side.
+- **`%SPANTREE-2-UNBLOCK_CONSIST_PORT` on SW3:** while the native VLANs didn't match, spanning tree blocked Gi0/2 on VLAN 1 and VLAN 199 to prevent frames from leaking between the two VLANs. After you set SW3's native VLAN to 199, both ends match, and spanning tree unblocks the port on both VLANs.
+
+To verify, run `show interfaces trunk` on each switch and check the **Native vlan** column. Each trunk port shows `199`. SW2 is in VTP transparent mode, so VTP doesn't send it VLAN 199. Create VLAN 199 on SW2 with `vlan 199` so the VLAN exists on every switch that uses it.
+
+### Route between VLANs with router on a stick
+
+Hosts in different VLANs are in different subnets, so they need a router to reach each other. In a **router on a stick** design, one physical router interface connects to a switch trunk and routes for every VLAN. You split that interface into **subinterfaces**, one per VLAN. Each subinterface tags its traffic with a VLAN ID and acts as the default gateway for that VLAN's subnet.
+
+A **subinterface** is a logical interface that IOS creates on top of a physical interface. Each subinterface has its own IP address, its own VLAN, and its own connected route, but it shares the physical port's link and bandwidth. A router needs an interface in each subnet it routes between, and a physical interface has only one primary IP address. The trunk carries frames from every VLAN on the same wire, each with an 802.1Q tag. When a frame arrives, the router reads its tag and hands it to the subinterface with the matching `encapsulation dot1q` VLAN ID. The router routes the packet, then sends it back out the subinterface for the destination VLAN, tagged with that VLAN's ID.
+
+Subinterfaces let one router port serve many VLANs without a separate cable and port for each one. The tradeoff is that all routed traffic between VLANs crosses the same link twice, once in and once out. In larger networks, a Layer 3 switch with a switch virtual interface (SVI) for each VLAN usually does this job instead.
+
+Start by checking the router's interfaces with `show ip interface brief`:
+
+```text
+R1#sh ip int brief
+Interface              IP-Address      OK? Method Status                Protocol 
+FastEthernet0/0        unassigned      YES unset  administratively down down 
+FastEthernet0/1        unassigned      YES unset  administratively down down 
+Vlan1                  unassigned      YES unset  administratively down down
+```
+
+To configure router on a stick:
+
+1. Enter interface configuration mode for the physical interface and run `no ip address`. The physical interface doesn't need an address because the subinterfaces carry the IP addresses.
+2. Run `no shutdown` on the physical interface. Subinterfaces stay down while the physical interface is shut down.
+3. Run `interface <interface>.<number>` to create a subinterface. The number after the dot can be any value, but matching it to the VLAN ID makes the configuration easier to read.
+4. Run `encapsulation dot1q <vlan-id>` to tag the subinterface's traffic with the VLAN ID.
+5. Run `ip address <address> <mask>` to set the default gateway address for that VLAN.
+
+This example creates subinterfaces for VLAN 10 (10.10.10.0/24) and VLAN 20 (10.10.20.0/24) on Fa0/0:
+
+```text
+R1#conf t
+Enter configuration commands, one per line.  End with CNTL/Z.
+R1(config)#int f0/0
+R1(config-if)#no ip address
+R1(config-if)#no shutdown
+
+R1(config-if)#
+%LINK-5-CHANGED: Interface FastEthernet0/0, changed state to up
+
+%LINEPROTO-5-UPDOWN: Line protocol on Interface FastEthernet0/0, changed state to up
+
+R1(config-if)#int f0/0.10
+R1(config-subif)#
+%LINK-3-UPDOWN: Interface FastEthernet0/0.10, changed state to down
+
+%LINEPROTO-5-UPDOWN: Line protocol on Interface FastEthernet0/0.10, changed state to up
+
+R1(config-subif)#encapsulation dot1q 10
+R1(config-subif)#ip address 10.10.10.1 255.255.255.0
+R1(config-subif)#int f0/0.20
+R1(config-subif)#
+%LINK-3-UPDOWN: Interface FastEthernet0/0.20, changed state to down
+
+%LINEPROTO-5-UPDOWN: Line protocol on Interface FastEthernet0/0.20, changed state to up
+```
+
+Run `encapsulation dot1q` before `ip address`. If the subinterface has no encapsulation, IOS rejects the IP address with this error:
+
+```text
+% Configuring IP routing on a LAN subinterface is only allowed if that
+subinterface is already configured as part of an IEEE 802.10, IEEE 802.1Q,
+or ISL vLAN.
+```
+
+The router's subinterfaces send and receive tagged frames, so the switch port that connects to the router must be a trunk. In this example, SW2's Fa0/1 connects to R1. SW2 supports both ISL and 802.1Q, so it needs `switchport trunk encapsulation dot1q` before `switchport mode trunk`:
+
+```text
+SW2#conf t
+Enter configuration commands, one per line.  End with CNTL/Z.
+SW2(config)#int f0/1
+SW2(config-if)#switch trunk encap dot1q
+SW2(config-if)#switchport mode trunk
+```
+
+To verify, run `show ip interface brief` on the router. Each subinterface shows its gateway address and is `up`/`up`:
+
+```text
+R1#sh ip int brief
+Interface              IP-Address      OK? Method Status                Protocol 
+FastEthernet0/0        unassigned      YES unset  up                    up 
+FastEthernet0/0.10     10.10.10.1      YES manual up                    up 
+FastEthernet0/0.20     10.10.20.1      YES manual up                    up 
+FastEthernet0/1        unassigned      YES unset  administratively down down 
+Vlan1                  unassigned      YES unset  administratively down down
+```
+
+Fa0/0 has no IP address, but it's `up`/`up`. Fa0/0.10 is the gateway for VLAN 10 at 10.10.10.1, and Fa0/0.20 is the gateway for VLAN 20 at 10.10.20.1.
+
+#### Delete a subinterface
+
+To delete a subinterface, run `no interface <interface>.<number>` in global configuration mode. This removes the subinterface and its configuration, including its IP address and encapsulation. For example, to delete a subinterface you created by mistake, like Fa0/0.120:
+
+```text
+R1(config)#no int f0/0.120
+```
+
+On real IOS, the deleted subinterface can stay in `show ip interface brief` with the status `deleted` until you reload the router. It no longer routes traffic. If you create a subinterface with the same number before the reload, IOS reuses that entry.
+
+### Route between VLANs with a Layer 3 switch
+
+A **Layer 3 switch** can route between VLANs itself, so traffic doesn't need to cross a trunk to an external router and back. Instead of router subinterfaces, you create a **switch virtual interface (SVI)** for each VLAN and give it the VLAN's default gateway address. The switch routes between the SVIs internally.
+
+To configure a Layer 3 switch:
+
+1. Run `ip routing` in global configuration mode. Routing is turned off by default, so without this command the switch doesn't route between its SVIs.
+2. Run `interface vlan <vlan-id>` to create the SVI for a VLAN.
+3. Run `ip address <address> <mask>` to set the default gateway address for that VLAN.
+
+This example enables routing on SW2 and creates SVIs for VLAN 10 and VLAN 20:
+
+```text
+SW2#conf t
+Enter configuration commands, one per line.  End with CNTL/Z.
+SW2(config)#ip routing
+SW2(config)#int vlan 10
+SW2(config-if)#
+%LINK-5-CHANGED: Interface Vlan10, changed state to up
+
+%LINEPROTO-5-UPDOWN: Line protocol on Interface Vlan10, changed state to up
+
+SW2(config-if)#ip add 10.10.10.1 255.255.255.0
+SW2(config-if)#int vlan 20
+SW2(config-if)#
+%LINK-5-CHANGED: Interface Vlan20, changed state to up
+
+%LINEPROTO-5-UPDOWN: Line protocol on Interface Vlan20, changed state to up
+```
+
+Vlan10 and Vlan20 come up as soon as you create them. An SVI is up only when its VLAN exists on the switch and at least one port in that VLAN is up, either an access port or a trunk that carries the VLAN. Vlan10 uses the gateway address 10.10.10.1, the same address that R1's Fa0/0.10 used in the router on a stick workflow. Hosts keep the same default gateway when you move routing from the router to the switch.
 
 ## MAC, ARP, and routing tables
 
@@ -861,6 +1281,163 @@ FastEthernet0/0 is up, line protocol is up
 
 R1 has a full adjacency with 192.168.0.2 on Fa0/0 and with 192.168.0.5 on Fa1/1. Each neighbor is the BDR on its link, so R1 is the DR. The `show ip ospf interface` output confirms that Fa0/0 has a cost of 1000.
 
+### Find the DR and BDR on a segment
+
+OSPF elects a **designated router (DR)** and a **backup designated router (BDR)** on each broadcast segment, such as an Ethernet LAN. To find them, run two commands on any router on the segment. `show ip ospf neighbor` shows the role of each neighbor, and `show ip ospf interface <interface>` shows the local router's role along with the DR and BDR. You need both because the neighbor table doesn't list the local router.
+
+```text
+R6#sh ip ospf neighbor
+
+
+Neighbor ID     Pri   State           Dead Time   Address         Interface
+192.168.0.7       1   FULL/BDR        00:00:38    172.16.0.7      FastEthernet0/0
+192.168.0.8       1   FULL/DROTHER    00:00:32    172.16.0.8      FastEthernet0/0
+192.168.0.9       1   FULL/DROTHER    00:00:36    172.16.0.9      FastEthernet0/0
+R6#sh ip ospf int f0/0
+
+FastEthernet0/0 is up, line protocol is up
+  Internet address is 172.16.0.6/24, Area 0
+  Process ID 1, Router ID 192.168.0.6, Network Type BROADCAST, Cost: 1000
+  Transmit Delay is 1 sec, State DR, Priority 1
+  Designated Router (ID) 192.168.0.6, Interface address 172.16.0.6
+  Backup Designated Router (ID) 192.168.0.7, Interface address 172.16.0.7
+...
+```
+
+Read the output this way:
+
+- **State column:** the text after the slash is the neighbor's role on the segment. 192.168.0.7 is the BDR. 192.168.0.8 and 192.168.0.9 are **DROTHER** routers, which are neither the DR nor the BDR.
+- **State DR:** R6 is the DR on Fa0/0.
+- **Designated Router and Backup Designated Router lines:** these lines name the DR (192.168.0.6) and the BDR (192.168.0.7) by router ID and interface address. They confirm the neighbor table.
+- **FULL:** R6 has a full adjacency with every neighbor because it's the DR. DROTHER routers form full adjacencies only with the DR and BDR. Two DROTHER routers stay in the `2WAY` state with each other.
+
+The election picks the highest interface priority, then the highest router ID. Every router here has priority 1, so 192.168.0.9 has the highest router ID but isn't the DR. The election is non-preemptive: a DR keeps its role until it fails or its OSPF process restarts, even if a better router joins the segment later. R6 most likely became the DR because it came up on the segment first.
+
+After a new election on the same segment, the same commands on R6 show different roles:
+
+```text
+R6#sh ip ospf neighbor
+
+
+Neighbor ID     Pri   State           Dead Time   Address         Interface
+192.168.0.7       1   2WAY/DROTHER    00:00:37    172.16.0.7      FastEthernet0/0
+192.168.0.8       1   FULL/BDR        00:00:31    172.16.0.8      FastEthernet0/0
+192.168.0.9       1   FULL/DR         00:00:35    172.16.0.9      FastEthernet0/0
+R6#show ip ospf int f0/0
+
+FastEthernet0/0 is up, line protocol is up
+  Internet address is 172.16.0.6/24, Area 0
+  Process ID 1, Router ID 192.168.0.6, Network Type BROADCAST, Cost: 1000
+  Transmit Delay is 1 sec, State DROTHER, Priority 1
+  Designated Router (ID) 192.168.0.9, Interface address 172.16.0.9
+  Backup Designated Router (ID) 192.168.0.8, Interface address 172.16.0.8
+```
+
+- **DR and BDR:** 192.168.0.9 is the DR and 192.168.0.8 is the BDR. Every router has priority 1, so the two highest router IDs won.
+- **State DROTHER:** R6 is now a DROTHER on Fa0/0.
+- **FULL and 2WAY:** R6 has a full adjacency with the DR and the BDR. With 192.168.0.7, the other DROTHER, R6 stays in the `2WAY` state.
+
+### Make a router the DR with OSPF priority
+
+The DR election picks the router with the highest interface priority first and uses the router ID only to break a tie. To make a router the DR, run `ip ospf priority <0-255>` on its interface to that segment and set a value higher than every other router on it. The default priority is 1, and a priority of 0 means the router never becomes the DR or BDR. The election is non-preemptive, so a new priority doesn't take effect until the next election. Run `clear ip ospf process` in privileged EXEC mode to restart OSPF and force a new election. This command resets every OSPF adjacency on the router, not only the adjacencies on that segment.
+
+This example sets R6's priority on Fa0/0 to 100 and restarts OSPF:
+
+```text
+R6(config)#int f0/0
+R6(config-if)#ip ospf priority 100
+R6(config-if)#end
+R6#
+%SYS-5-CONFIG_I: Configured from console by console
+
+R6#clear ip ospf process
+```
+
+To verify, run `show ip ospf neighbor` and `show ip ospf interface <interface>`:
+
+```text
+R6#sh ip ospf neighbor
+
+
+Neighbor ID     Pri   State           Dead Time   Address         Interface
+192.168.0.7       1   FULL/DROTHER    00:00:34    172.16.0.7      FastEthernet0/0
+192.168.0.8       1   FULL/BDR        00:00:38    172.16.0.8      FastEthernet0/0
+192.168.0.9       1   FULL/DROTHER    00:00:32    172.16.0.9      FastEthernet0/0
+R6#sh ip ospf int f0/0
+
+FastEthernet0/0 is up, line protocol is up
+  Internet address is 172.16.0.6/24, Area 0
+  Process ID 1, Router ID 192.168.0.6, Network Type BROADCAST, Cost: 1000
+  Transmit Delay is 1 sec, State DR, Priority 100
+  Designated Router (ID) 192.168.0.6, Interface address 172.16.0.6
+  Backup Designated Router (ID) 192.168.0.8, Interface address 172.16.0.8
+```
+
+- **State DR, Priority 100:** R6 is now the DR on Fa0/0, with priority 100.
+- **Designated Router line:** the DR is 192.168.0.6, which is R6.
+- **Pri column:** every neighbor still has priority 1, so R6 has the highest priority on the segment.
+- **FULL/DROTHER:** 192.168.0.9 was the DR before the change and is now a DROTHER. 192.168.0.8 is still the BDR.
+- **FULL:** R6 has a full adjacency with every neighbor because it's the DR.
+
+To return the interface to the default priority of 1, run `no ip ospf priority` in interface configuration mode.
+
+### Set the OSPF router ID
+
+The **router ID** identifies a router in the OSPF domain, and OSPF uses it to break DR and BDR election ties. To set it manually, run `router-id <id>` under the OSPF process. The ID is written as an IPv4 address, but it doesn't have to be an address configured on the router. Run `show ip protocols` before and after the change to check the **Router ID** line.
+
+```text
+R6(config-router)#do sh ip protocols
+
+Routing Protocol is "ospf 1"
+  Outgoing update filter list for all interfaces is not set 
+  Incoming update filter list for all interfaces is not set 
+  Router ID 192.168.0.6
+  Number of areas in this router is 1. 1 normal 0 stub 0 nssa
+  Maximum path: 4
+  Routing for Networks:
+    192.168.0.0 0.0.0.255 area 0
+    172.16.0.0 0.0.0.255 area 0
+  Routing Information Sources:  
+    Gateway         Distance      Last Update 
+    192.168.0.6          110      00:26:06
+    192.168.0.7          110      00:26:08
+    192.168.0.8          110      00:26:07
+    192.168.0.9          110      00:26:08
+  Distance: (default is 110)
+
+R6(config-router)#router-id 1.1.1.1
+R6(config-router)#Reload or use "clear ip ospf process" command, for this to take effect
+```
+
+R6 starts with router ID 192.168.0.6. IOS accepts the new ID but doesn't use it yet. The new router ID takes effect only after you reload the router or run `clear ip ospf process` in privileged EXEC mode. After the restart, `show ip protocols` shows the new ID:
+
+```text
+R6#sh ip protocols
+
+Routing Protocol is "ospf 1"
+  Outgoing update filter list for all interfaces is not set 
+  Incoming update filter list for all interfaces is not set 
+  Router ID 1.1.1.1
+  Number of areas in this router is 1. 1 normal 0 stub 0 nssa
+  Maximum path: 4
+  Routing for Networks:
+    192.168.0.0 0.0.0.255 area 0
+    172.16.0.0 0.0.0.255 area 0
+  Routing Information Sources:  
+    Gateway         Distance      Last Update 
+    1.1.1.1              110      00:00:39
+    192.168.0.6          110      00:27:22
+    192.168.0.7          110      00:00:39
+    192.168.0.8          110      00:00:33
+    192.168.0.9          110      00:00:39
+  Distance: (default is 110)
+```
+
+- **Router ID 1.1.1.1:** R6 now uses the new router ID.
+- **Routing Information Sources:** 1.1.1.1 appears as a new source. The 192.168.0.6 entry still has its old timer (00:27:22) because R6 stopped sending updates under its old ID. The old entry stays in the link-state database until it ages out.
+
+**Warning: Don't change the router ID on a production router unless you plan for an outage.** The change requires `clear ip ospf process` or a reload, which drops every OSPF adjacency on the router. Traffic through the router stops until the adjacencies come back up and OSPF reconverges. Set the router ID when you first configure OSPF, or change it during a maintenance window.
+
 ### Load-balance OSPF routes with interface cost
 
 OSPF installs every path to a destination that ties for the lowest total cost, and load-balances traffic across them. To make two paths tie, run `ip ospf cost <cost>` in interface configuration mode. This command sets the interface's cost directly and overrides the cost that OSPF calculates from the reference bandwidth. OSPF applies an interface's cost to traffic that leaves through it, so the cost changes only the routes that use that interface as an exit.
@@ -933,6 +1510,8 @@ R4(config)#ip route 0.0.0.0 0.0.0.0 203.0.113.2
 R4(config)#router ospf 1
 R4(config-router)#default-information originate
 ```
+
+A static route isn't part of OSPF, so OSPF doesn't advertise R4's default route on its own. The `default-information originate` command tells OSPF to advertise a default route (0.0.0.0/0) to its neighbors. R4 sends the route as an external route in a **Type 5 LSA**, which every router in the OSPF domain receives. Because R4 injects a route from outside OSPF, R4 becomes an **autonomous system boundary router (ASBR)**. By default, R4 advertises the route as external type 2 (E2) with a metric of 1, and only while R4 has a default route in its own routing table.
 
 R4 now advertises a default route to every router in the OSPF domain, so all OSPF routers have internet access. Each internal router learns the route as `O*E2 0.0.0.0/0` and forwards internet traffic toward R4. R4 then sends that traffic to 203.0.113.2.
 
@@ -1593,7 +2172,7 @@ The last hex digit is the boot field. A `0` boots the router into ROMMON. The `4
 This example first sets an enable secret and saves it, so there's a password to recover. The `do` prefix runs a privileged EXEC command from configuration mode:
 
 ```text
-R1(config)#enable secret Flackbox1
+R1(config)#enable secret ExamplePassword1
 R1(config)#do copy run start
 Destination filename [startup-config]? 
 Building configuration...

@@ -162,6 +162,83 @@ IOS provides context-sensitive help so you don't have to memorize every command 
 | `Ctrl+E` | Moves the cursor to the end of the current command       |
 | `Ctrl+U` | Deletes all characters to the left of the cursor         |
 
+## Show commands
+
+Run `show` commands from privileged EXEC mode. To run one from any configuration mode, add `do` before it, for example `do show ip route`. IOS accepts any unique abbreviation, so `sh ip int br` runs `show ip interface brief`.
+
+### Device and configuration
+
+| Command                               | Shows                                                                  |
+| :------------------------------------ | :--------------------------------------------------------------------- |
+| `show version`                        | IOS version, uptime, image file, hardware model, and config register   |
+| `show running-config`                 | The active configuration in RAM                                        |
+| `show running-config interface` *int* | The running configuration for one interface                            |
+| `show startup-config`                 | The saved configuration in NVRAM                                       |
+| `show flash`                          | Files in flash memory, including IOS images                            |
+| `show clock`                          | The device's date and time                                             |
+| `show history`                        | The commands you recently entered in the current session               |
+
+### Interfaces
+
+| Command                            | Shows                                                                         |
+| :--------------------------------- | :---------------------------------------------------------------------------- |
+| `show ip interface brief`          | Each interface with its IPv4 address and its status and protocol state         |
+| `show interfaces` *int*            | Layer 1 and Layer 2 details for an interface, including speed, duplex, and errors |
+| `show ip interface` *int*          | Layer 3 details for an interface, including its IPv4 address and ACLs          |
+| `show interfaces status`           | Switch ports with their status, VLAN, duplex, and speed                        |
+| `show interfaces description`      | Each interface with its status and description                                 |
+| `show interfaces trunk`            | Trunk ports and the VLANs allowed and active on each                           |
+| `show interfaces` *int* `switchport` | The switchport mode, access VLAN, and trunk settings for a port              |
+
+### Switching
+
+| Command                            | Shows                                                       |
+| :--------------------------------- | :---------------------------------------------------------- |
+| `show vlan brief`                  | Each VLAN with its name, status, and access ports           |
+| `show mac address-table`           | The MAC address table                                       |
+| `show mac address-table dynamic`   | Only the MAC addresses the switch learned dynamically       |
+| `show spanning-tree`               | STP state, root bridge, and port roles for each VLAN        |
+
+### Neighbors and address resolution
+
+| Command                     | Shows                                                         |
+| :-------------------------- | :------------------------------------------------------------ |
+| `show cdp neighbors`        | Directly connected Cisco devices discovered with CDP          |
+| `show cdp neighbors detail` | CDP neighbors with their IP addresses and IOS versions        |
+| `show arp`                  | The ARP table, which maps IPv4 addresses to MAC addresses     |
+| `show ip default-gateway`   | The default gateway set on a Layer 2 switch                   |
+
+### Routing
+
+| Command                         | Shows                                                                   |
+| :------------------------------ | :---------------------------------------------------------------------- |
+| `show ip route`                 | The IPv4 routing table                                                  |
+| `show ip route static`          | Only static routes                                                      |
+| `show ip route rip`             | Only routes learned from RIP                                            |
+| `show ip route ospf`            | Only routes learned from OSPF                                           |
+| `show ip route eigrp`           | Only routes learned from EIGRP                                          |
+| `show ip protocols`             | Each running routing protocol with its networks, passive interfaces, and neighbors |
+| `show ipv6 route`               | The IPv6 routing table                                                  |
+
+### RIP, OSPF, and EIGRP
+
+| Command                         | Shows                                                                   |
+| :------------------------------ | :---------------------------------------------------------------------- |
+| `show ip rip database`          | The routes in the RIP database                                          |
+| `show ip ospf neighbor`         | OSPF neighbors with their state, role (DR or BDR), and interface        |
+| `show ip ospf interface brief`  | OSPF interfaces with their area, cost, and state                        |
+| `show ip ospf interface` *int*  | OSPF details for one interface, including timers, priority, and the DR  |
+| `show ip ospf database`         | The OSPF link-state database                                            |
+| `show ip eigrp neighbors`       | EIGRP neighbors with their hold time, SRTT, and RTO                     |
+| `show ip eigrp interfaces`      | Interfaces running EIGRP and their peer count                           |
+| `show ip eigrp topology`        | The EIGRP topology table, including successors and feasible successors |
+
+### First hop redundancy
+
+| Command              | Shows                                                       |
+| :------------------- | :---------------------------------------------------------- |
+| `show standby brief` | Each HSRP group with its state, priority, and virtual IP    |
+
 ## Filter show output
 
 A pipe (`|`) filters the output of a `show` command. The `include` keyword after a pipe shows only the lines that include the characters you specify:

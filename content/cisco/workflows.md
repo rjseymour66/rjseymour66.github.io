@@ -436,6 +436,300 @@ R1(config-if)#ip helper-address 10.10.20.10
 
 When R1 relays a request, it adds the address of the interface that received it, 10.10.10.1, to the request. The server uses that address to pick the pool for the client's subnet, so the server needs a pool for 10.10.10.0/24.
 
+### Set the enable password and encrypt stored passwords
+
+Two commands protect privileged EXEC mode:
+
+- `enable password <password>` stores the password in plain text in the running configuration.
+- `enable secret <password>` stores an MD5 hash of the password. The `5` before the hash marks the type, and the `$1$` prefix identifies an MD5 crypt hash.
+
+If you configure both, the router uses the enable secret and ignores the enable password. In this example, `Password2` opens privileged EXEC mode and `Password1` doesn't:
+
+```text
+R1(config)#enable password Password1
+R1(config)#enable secret Password2
+R1#sh run
+Building configuration...
+
+Current configuration : 786 bytes
+!
+version 15.1
+no service timestamps log datetime msec
+no service timestamps debug datetime msec
+no service password-encryption
+!
+hostname R1
+!
+!
+!
+enable secret 5 $1$mERr$J2XZHMOgpVVXdLjC9lYtE1
+enable password Password1
+```
+
+Anyone who can view the configuration can read `Password1`. To hide plain-text passwords, run `service password-encryption` in global configuration mode:
+
+```text
+R1(config)#service password-encryption
+R1(config)#
+R1#
+%SYS-5-CONFIG_I: Configured from console by console
+
+R1#sh run
+Building configuration...
+
+Current configuration : 796 bytes
+!
+version 15.1
+no service timestamps log datetime msec
+no service timestamps debug datetime msec
+service password-encryption
+!
+hostname R1
+!
+!
+!
+enable secret 5 $1$mERr$J2XZHMOgpVVXdLjC9lYtE1
+enable password 7 0807404F0A1207180A59
+```
+
+The enable password now shows as type `7`, and the enable secret doesn't change. Type 7 is a weak, reversible cipher that only stops someone from reading the password over your shoulder. Tools can decode it in seconds, so use `enable secret` for privileged EXEC access.
+
+### Set the console and VTY line options
+
+Two line options make the CLI easier to use on the console and on remote sessions:
+
+- `logging synchronous` reprints your command line after a log message interrupts it, so the message doesn't split what you're typing.
+- `exec-timeout <minutes> [<seconds>]` ends an idle session after the time you set. This example ends a session after 15 idle minutes.
+
+Set both options on the console line and on all 16 VTY lines:
+
+```text
+R1(config)#line console 0
+R1(config-line)#logging synchronous
+R1(config-line)#exec-timeout 15
+R1(config-line)#exit
+R1(config)#line vty 0 15
+R1(config-line)#logging synchronous
+R1(config-line)#exec-timeout 15
+```
+
+### Set a console password
+
+By default, anyone with a cable to the console port gets user EXEC access without a password. To require one, run `login` and `password <password>` on the console line. IOS warns that login stays disabled until you set the password:
+
+```text
+R1(config)#line console 0
+R1(config-line)#login
+% Login disabled on line 0, until 'password' is set
+R1(config-line)#password Example3
+```
+
+To test the password, run `logout` to end your session. The router prompts for the console password when you press Enter to start a new one:
+
+```text
+R1#logout
+```
+
+### Restrict VTY access with a password and an ACL
+
+The **virtual terminal (VTY)** lines accept remote Telnet and SSH sessions. To require a password and allow sessions from one host only, follow these steps:
+
+1. Create a standard ACL that permits the management host. This example permits 10.0.0.10.
+2. Run `login` on the VTY lines to require a password. IOS warns that login stays disabled on each line until you set a password.
+3. Run `password <password>` to set the VTY password.
+4. Run `access-class <acl> in` to apply the ACL to incoming sessions. The ACL's implicit deny blocks every other source.
+
+```text
+R1(config)#access-list 1 permit host 10.0.0.10
+R1(config)#line vty 0 15
+R1(config-line)#login
+% Login disabled on line 388, until 'password' is set
+% Login disabled on line 389, until 'password' is set
+...
+% Login disabled on line 403, until 'password' is set
+R1(config-line)#password Example1
+R1(config-line)#access-class 1 in
+```
+
+IOS numbers the lines internally, so VTY 0 through 15 appear as lines 388 through 403 in the warnings.
+
+### Display a banner before login
+
+Run `banner login <delimiter>` to set a message that the router displays before the login prompt. The **delimiter** is a character that marks where the message ends. IOS prompts for the text, and you end it by entering the delimiter again. This example uses `"`:
+
+```text
+R1(config)#banner login "
+Enter TEXT message.  End with the character '"'.
+Authorized users only"
+```
+
+### Authenticate VTY users with a local username
+
+A line password is shared by everyone who connects. To give each administrator their own credentials, create a local user with `username <name> secret <password>`. Then run `login local` on the VTY lines. The router then prompts for a username and password from its local database and ignores the line password:
+
+```text
+R1(config)#username admin secret Example2
+R1(config)#line vty 0 15
+R1(config-line)#login local
+```
+
+`secret` stores the password as a hash, the same way `enable secret` does.
+
+### Enable SSH on a router
+
+**Secure Shell (SSH)** encrypts remote sessions, but Telnet sends everything in plain text. To enable SSH, the router needs an RSA key pair. IOS names the key pair from the hostname and the domain name, so set both before you generate the keys. R1 already has its hostname, so set the domain name:
+
+```text
+R1(config)#ip domain-name example.com
+```
+
+Run `crypto key generate rsa` in global configuration mode, then enter the key size in bits. SSH version 2 requires a key of at least 768 bits:
+
+```text
+R1(config)#crypto key generate rsa
+The name for the keys will be: R1.example.com
+Choose the size of the key modulus in the range of 360 to 4096 for your
+  General Purpose Keys. Choosing a key modulus greater than 512 may take
+  a few minutes.
+
+How many bits in the modulus [512]: 768
+% Generating 768 bit RSA keys, keys will be non-exportable...[OK]
+```
+
+SSH starts as soon as the keys exist. To test it, connect from a host with `ssh -l <username> <address>`. The VTY lines use `login local`, so log in with the local username and secret:
+
+```text
+C:\>ssh -l admin 10.0.0.1
+
+Password: 
+
+
+
+R1>exit
+```
+
+The VTY lines still accept Telnet, which sends the session in plain text. To allow SSH only, run `transport input ssh` on the VTY lines. Then run `ip ssh version 2` in global configuration mode. By default, IOS accepts both SSH version 1 and version 2, and this command limits the router to the more secure version 2:
+
+```text
+R1(config)#line vty 0 15
+R1(config-line)#transport input ssh
+R1(config-line)#exit
+R1(config)#ip ssh version 2
+```
+
+### Sync the clock with an NTP server
+
+**Network Time Protocol (NTP)** syncs the router's clock with a time server, so that log messages and timestamps on every device line up. Run `clock timezone <name> <hours-offset>` to set the local time zone, then run `ntp server <address>` to point the router at the server:
+
+```text
+R1(config)#clock timezone PST -8
+R1(config)#ntp server 10.0.1.100
+```
+
+The time zone only changes how the router displays time. NTP always works in UTC. The clock doesn't sync right away, because NTP exchanges several messages with the server before it trusts the time. Wait a few minutes, then run `show ntp status`:
+
+```text
+R1#sh clock
+7:6:8.478 PST Fri Dec 11 2026
+R1#sh ntp status 
+Clock is synchronized, stratum 2, reference is 10.0.1.100
+nominal freq is 250.0000 Hz, actual freq is 249.9990 Hz, precision is 2**24
+reference time is FFFFFFFFEE986B70.000003BE (15:6:24.958 UTC Fri Dec 11 2026)
+clock offset is 1.00 msec, root delay is 0.00  msec
+root dispersion is 41.53 msec, peer dispersion is 0.12 msec.
+loopfilter state is 'CTRL' (Normal Controlled Loop), drift is - 0.000001193 s/s system poll interval is 4, last update was 3 sec ago.
+```
+
+The first line confirms the sync:
+
+- **Clock is synchronized:** R1 accepted the server's time.
+- **Stratum 2:** The **stratum** is the number of hops from an authoritative time source. R1 is one level below the server, so the server is stratum 1.
+- **Reference is 10.0.1.100:** R1 syncs to this server.
+
+The reference time is 15:06 UTC, and `show clock` displays 7:06 PST, eight hours earlier. Packet Tracer shows the time as `7:6:8.478` instead of zero-padding each field like `07:06:08.478`.
+
+Until the clock syncs, `show ntp status` shows `Clock is unsynchronized, stratum 16` and `never updated`. If the clock stays that way, ping the server to check reachability, and run `show ntp associations` to see whether R1 gets replies.
+
+### Enable SNMP with community strings
+
+**Simple Network Management Protocol (SNMP)** lets a management station read a device's status and change its settings. SNMPv2c authenticates requests with a **community string**, which works like a password. Run `snmp-server community <string> <ro|rw>` in global configuration mode:
+
+- `ro` (read-only) lets the station read values from the router.
+- `rw` (read-write) also lets the station change the router's configuration.
+
+The first community string starts the SNMP agent, and IOS logs a warm start message:
+
+```text
+R1(config)#snmp-server community Example4 ro
+%SNMP-5-WARMSTART: SNMP agent on host R1 is undergoing a warm start
+R1(config)#snmp-server community Example5 rw
+```
+
+SNMPv2c sends community strings in plain text. Anyone who captures the read-write string can change the router's configuration, so limit `rw` access or use SNMPv3, which adds authentication and encryption.
+
+### Send log messages to a syslog server
+
+By default, the router logs messages to the console and to a buffer in memory. To keep logs after a reload and collect them from every device in one place, send them to a **syslog server**. Run `logging <address>` to set the server, then run `logging trap <level>` to set the lowest severity that the router sends:
+
+```text
+R1(config)#logging 10.0.0.100
+R1(config)#logging trap debugging
+```
+
+The router sends messages at the level you set and every more severe level. `debugging` is the least severe level, so R1 sends all messages:
+
+| Level | Keyword | Description |
+| --- | --- | --- |
+| 0 | emergencies | System is unusable |
+| 1 | alerts | Immediate action needed |
+| 2 | critical | Critical conditions |
+| 3 | errors | Error conditions |
+| 4 | warnings | Warning conditions |
+| 5 | notifications | Normal but significant conditions |
+| 6 | informational | Informational messages |
+| 7 | debugging | Debugging messages |
+
+To verify the setup, run `show logging` and read the **Trap logging** section:
+
+```text
+R1#sh logging
+Syslog logging: enabled (0 messages dropped, 0 messages rate-limited,
+          0 flushes, 0 overruns, xml disabled, filtering disabled)
+
+No Active Message Discriminator.
+
+
+No Inactive Message Discriminator.
+
+
+    Console logging: level debugging, 3 messages logged, xml disabled,
+          filtering disabled
+    Monitor logging: level debugging, 3 messages logged, xml disabled,
+          filtering disabled
+    Buffer logging:  level debugging, 0 messages logged, xml disabled,
+          filtering disabled
+
+    Logging Exception size (4096 bytes) 
+    Count and timestamp logging messages: disabled
+    Persistent logging: disabled
+
+No active filter modules.
+
+ESM: 0 messages dropped
+    Trap logging: level debugging, 3 message lines logged
+        Logging to 10.0.0.100  (udp port 514,  audit disabled,
+             authentication disabled, encryption disabled, link up),
+             2 message lines logged,
+             0 message lines rate-limited,
+             0 message lines dropped-by-MD,
+             xml disabled, sequence number disabled
+             filtering disabled
+
+Log Buffer (4096 bytes):
+```
+
+The **Trap logging** line shows level `debugging`. R1 sends to 10.0.0.100 on UDP port 514, the standard syslog port, and has sent 2 messages to the server so far.
+
 ## Interfaces
 
 ### Find configured interfaces
@@ -3270,6 +3564,307 @@ To remove a routing protocol, add `no` before the command that started it. RIP r
 R5(config)#no router rip
 R5(config)#no router eigrp 100
 ```
+
+## IPv6
+
+### Assign IPv6 addresses to router interfaces
+
+To assign an IPv6 address to an interface, enter interface configuration mode and run `ipv6 address <address>/<prefix-length>`. IPv6 uses a prefix length instead of a subnet mask. This lab assigns /64 prefixes from the `2001:db8::/32` documentation prefix:
+
+| Router | Interface | Address | Prefix |
+| --- | --- | --- | --- |
+| R1 | F0/1 | 2001:db8::1/64 | 2001:db8:0:0::/64 |
+| R1 | F0/0 | 2001:db8:0:1::1/64 | 2001:db8:0:1::/64 |
+| R2 | F0/0 | 2001:db8:0:1::2/64 | 2001:db8:0:1::/64 |
+| R2 | F0/1 | 2001:db8:0:2::2/64 | 2001:db8:0:2::/64 |
+| R3 | F0/0 | 2001:db8:0:2::1/64 | 2001:db8:0:2::/64 |
+| R3 | F0/1 | 2001:db8:0:3::1/64 | 2001:db8:0:3::/64 |
+
+`2001:db8::1` is the compressed form of `2001:db8:0:0::1`. The double colon (`::`) replaces one run of consecutive all-zero groups, so R1's F0/1 address is in the `2001:db8:0:0::/64` prefix.
+
+Configure R1. Run `no shut` on each interface because router interfaces are shut down by default:
+
+```text
+R1(config)#int f0/1
+R1(config-if)#ipv6 add 2001:db8::1/64
+R1(config-if)#no shut
+R1(config-if)#exit
+R1(config)#int f0/0
+R1(config-if)#ipv6 add 2001:db8:0:1::1/64
+R1(config-if)#no shut
+```
+
+Configure R2:
+
+```text
+R2(config)#int f0/0
+R2(config-if)#ipv6 address 2001:db8:0:1::2/64
+R2(config-if)#no shut
+R2(config-if)#exit
+R2(config)#int f0/1
+R2(config-if)#ipv6 address 2001:db8:0:2::2/64
+R2(config-if)#no shut
+```
+
+Configure R3:
+
+```text
+R3(config)#int f0/0
+R3(config-if)#ipv6 add 2001:db8:0:2::1/64
+R3(config-if)#no shut
+R3(config-if)#exit
+R3(config)#int f0/1
+R3(config-if)#ipv6 add 2001:db8:0:3::1/64
+R3(config-if)#no shut
+```
+
+When you assign a global unicast address, IOS also generates a **link-local address** in `FE80::/10` on that interface. To see both addresses, run `show ipv6 interface brief`:
+
+```text
+R1#sh ipv6 int brief
+FastEthernet0/0            [up/up]
+    FE80::20D:BDFF:FE2D:27D4
+    2001:DB8:0:1::1
+FastEthernet0/1            [up/up]
+    FE80::2D0:97FF:FE64:3118
+    2001:DB8::1
+FastEthernet1/0            [administratively down/down]
+    unassigned
+FastEthernet1/1            [administratively down/down]
+    unassigned
+Vlan1                      [administratively down/down]
+    unassigned
+```
+
+Each configured interface lists its link-local address first, then its global unicast address. Both interfaces show `[up/up]` because you ran `no shut`. Interfaces without IPv6 addresses show `unassigned`.
+
+IOS builds the link-local interface ID with modified EUI-64. For F0/0, `20D:BDFF:FE2D:27D4` comes from MAC address `000D.BD2D.27D4`. IOS inserted `FFFE` in the middle and flipped the U/L bit, which changed the first byte from `00` to `02`.
+
+### Generate the interface ID with EUI-64
+
+Add `eui-64` to the `ipv6 address` command, and IOS builds the 64-bit interface ID from the interface MAC address. You enter only the /64 prefix. IOS creates the **modified EUI-64** interface ID in three steps:
+
+1. Split the 48-bit MAC address in half.
+2. Insert `FFFE` between the halves.
+3. Flip the seventh bit of the first byte, the universal/local (U/L) bit.
+
+In this lab, PC1 and PC2 are routers that act as hosts. PC1 gets an address in R1's `2001:db8:0:0::/64` prefix:
+
+```text
+PC1(config)#int f0/0
+PC1(config-if)#ipv6 address 2001:db8::/64 eui-64
+PC1(config-if)#no shut
+```
+
+PC2 gets an address in R3's `2001:db8:0:3::/64` prefix:
+
+```text
+PC2(config)#int f0/0
+PC2(config-if)#ipv6 add 2001:db8:0:3::/64 eui-64
+PC2(config-if)#no shut
+```
+
+To see the address that IOS generated, run `show ipv6 interface brief`.
+
+### Set a static link-local address
+
+IOS generates a link-local address with EUI-64 by default, so the address is long and hard to recognize. To replace it with a short address that you choose, run `ipv6 address <address> link-local` in interface configuration mode. A link-local address only has to be unique on its link, so a router can use the same address on every interface. This lab gives each router a link-local address that matches its router number:
+
+```text
+R1(config)#int f0/0
+R1(config-if)#ipv6 add fe80::1 link-local
+R1(config-if)#exit
+R1(config)#int f0/1
+R1(config-if)#ipv6 add fe80::1 link-local
+```
+
+```text
+R2(config)#int f0/0
+R2(config-if)#ipv6 add fe80::2 link-local
+R2(config-if)#exit
+R2(config)#int f0/1
+R2(config-if)#ipv6 add fe80::2 link-local
+```
+
+```text
+R3(config)#int f0/0
+R3(config-if)#ipv6 add fe80::3 link-local
+R3(config-if)#exit
+R3(config)#int f0/1
+R3(config-if)#ipv6 add fe80::3 link-local
+```
+
+Run `show ipv6 interface brief` on each router. The static link-local address replaces the EUI-64 address on each configured interface, and the global unicast address doesn't change:
+
+```text
+R1#sh ipv6 int brief
+FastEthernet0/0            [up/up]
+    FE80::1
+    2001:DB8:0:1::1
+FastEthernet0/1            [up/up]
+    FE80::1
+    2001:DB8::1
+FastEthernet1/0            [administratively down/down]
+    unassigned
+FastEthernet1/1            [administratively down/down]
+    unassigned
+Vlan1                      [administratively down/down]
+    unassigned
+```
+
+```text
+R2#sh ipv6 int brief
+FastEthernet0/0            [up/up]
+    FE80::2
+    2001:DB8:0:1::2
+FastEthernet0/1            [up/up]
+    FE80::2
+    2001:DB8:0:2::2
+FastEthernet1/0            [administratively down/down]
+    unassigned
+FastEthernet1/1            [administratively down/down]
+    unassigned
+Vlan1                      [administratively down/down]
+    unassigned
+```
+
+```text
+R3#sh ipv6 int brief
+FastEthernet0/0            [up/up]
+    FE80::3
+    2001:DB8:0:2::1
+FastEthernet0/1            [up/up]
+    FE80::3
+    2001:DB8:0:3::1
+FastEthernet1/0            [administratively down/down]
+    unassigned
+FastEthernet1/1            [administratively down/down]
+    unassigned
+Vlan1                      [administratively down/down]
+    unassigned
+```
+
+IPv6 routing protocols use link-local addresses as next hops, so short static addresses make routing tables and neighbor output easier to read.
+
+To test a link-local address, ping it from a neighbor on the same link. Every interface has a link-local address in `FE80::/10`, so the routing table can't choose the exit interface. IOS prompts for **Output Interface**, and you enter the interface that connects to the neighbor. R2 reaches R1 out F0/0:
+
+```text
+R2#ping fe80::1
+Output Interface: FastEthernet0/0
+Type escape sequence to abort.
+Sending 5, 100-byte ICMP Echos to FE80::1, timeout is 2 seconds:
+!!!!!
+Success rate is 100 percent (5/5), round-trip min/avg/max = 0/0/0 ms
+```
+
+R2 reaches R3 out F0/1:
+
+```text
+R2#ping fe80::3
+Output Interface: FastEthernet0/1
+Type escape sequence to abort.
+Sending 5, 100-byte ICMP Echos to FE80::3, timeout is 2 seconds:
+!!!!!
+Success rate is 100 percent (5/5), round-trip min/avg/max = 0/0/0 ms
+```
+
+Routers never forward packets sent to a link-local address, so a successful ping proves that the two interfaces share a link.
+
+### View the IPv6 routing table
+
+Before you add routes, check what the router already knows. Run `show ipv6 protocols` to list the sources IOS uses to build its IPv6 routing table:
+
+```text
+R1#sh ipv6 protocols
+IPv6 Routing Protocol is "connected"
+IPv6 Routing Protocol is "ND"
+```
+
+R1 runs no routing protocol. `connected` adds the prefixes on R1's own interfaces. `ND` is **Neighbor Discovery**, which can install default and prefix routes that it learns from router advertisements.
+
+To check for static routes, filter the running configuration for `ipv6 route`. Empty output means R1 has no static IPv6 routes:
+
+```text
+R1#sh run | include ipv6 route
+R1#
+```
+
+Run `show ipv6 route` to view the routing table:
+
+```text
+R1#sh ipv6 route
+IPv6 Routing Table - 5 entries
+Codes: C - Connected, L - Local, S - Static, R - RIP, B - BGP
+       U - Per-user Static route, M - MIPv6
+       I1 - ISIS L1, I2 - ISIS L2, IA - ISIS interarea, IS - ISIS summary
+       ND - ND Default, NDp - ND Prefix, DCE - Destination, NDr - Redirect
+       O - OSPF intra, OI - OSPF inter, OE1 - OSPF ext 1, OE2 - OSPF ext 2
+       ON1 - OSPF NSSA ext 1, ON2 - OSPF NSSA ext 2
+       D - EIGRP, EX - EIGRP external
+C   2001:DB8::/64 [0/0]
+     via FastEthernet0/1, directly connected
+L   2001:DB8::1/128 [0/0]
+     via FastEthernet0/1, receive
+C   2001:DB8:0:1::/64 [0/0]
+     via FastEthernet0/0, directly connected
+L   2001:DB8:0:1::1/128 [0/0]
+     via FastEthernet0/0, receive
+L   FF00::/8 [0/0]
+     via Null0, receive
+```
+
+The table has three kinds of entries:
+
+- **C (connected):** One /64 for each interface prefix. R1 is connected to `2001:DB8::/64` on F0/1 and `2001:DB8:0:1::/64` on F0/0.
+- **L (local):** One /128 for each of R1's own global unicast addresses. `receive` means that R1 processes packets sent to the address instead of forwarding them.
+- **L FF00::/8:** The IPv6 multicast range. IOS installs it as a local route to Null0.
+
+The table has no entries for link-local addresses, because routers never forward them. It also has no routes to `2001:DB8:0:2::/64` or `2001:DB8:0:3::/64`, so R1 can't reach R3's prefixes until you add static routes or a routing protocol.
+
+### Set a default route on an IPv6 host
+
+PC1 and PC2 are routers that act as hosts, so they need a default route to reach prefixes beyond their own link. Run `ipv6 route ::/0 <next-hop>` in global configuration mode. `::/0` is the IPv6 default route and matches every destination. Set the next hop to the global unicast address of the router interface on the host's link.
+
+PC1 is on `2001:db8:0:0::/64`, so its next hop is R1's F0/1 address:
+
+```text
+PC1(config)#ipv6 route ::/0 2001:db8::1
+```
+
+PC2 is on `2001:db8:0:3::/64`, so its next hop is R3's F0/1 address:
+
+```text
+PC2(config)#ipv6 route ::/0 2001:db8:0:3::1
+```
+
+### Enable IPv6 routing
+
+IOS doesn't forward IPv6 packets by default. An interface with an IPv6 address can send and receive its own traffic, but the router drops IPv6 packets that it would need to route to another link. To enable IPv6 forwarding, run `ipv6 unicast-routing` in global configuration mode on each router:
+
+```text
+R1(config)#ipv6 unicast-routing
+```
+
+```text
+R2(config)#ipv6 unicast-routing
+```
+
+```text
+R3(config)#ipv6 unicast-routing
+```
+
+The command also makes the router send **router advertisements (RAs)** on its IPv6 interfaces. Hosts use RAs to learn the link's prefix and a default router. Don't run the command on PC1 or PC2. They act as hosts, so they don't forward packets.
+
+### Add static IPv6 routes
+
+To add a static IPv6 route, run `ipv6 route <prefix>/<length> <next-hop>` in global configuration mode. R1 reaches `2001:db8:0:2::/64` and `2001:db8:0:3::/64` through R2. The next hop for both routes is R2's F0/0 address, `2001:db8:0:1::2`, on the link that R1 and R2 share:
+
+```text
+R1(config)#ipv6 route 2001:db8:0:2::/64 2001:db8:0:1::2
+R1(config)#ipv6 route 2001:db8:0:3::/64 2001:db8:0:1::2
+```
+
+You can also use a link-local address as the next hop. Link-local addresses aren't unique across links, so you must also name the exit interface, for example `ipv6 route 2001:db8:0:2::/64 f0/0 fe80::2`.
 
 ## Access control lists
 

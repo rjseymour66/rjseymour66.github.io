@@ -1,7 +1,7 @@
 +++
 title = 'EIGRP'
 date = '2026-11-27T21:55:34-05:00'
-weight = 80
+weight = 110
 draft = false
 +++
 

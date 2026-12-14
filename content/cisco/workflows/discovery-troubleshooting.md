@@ -1,7 +1,7 @@
 +++
 title = 'Discovery and troubleshooting'
 date = '2026-11-27T21:55:34-05:00'
-weight = 120
+weight = 170
 draft = false
 +++
 

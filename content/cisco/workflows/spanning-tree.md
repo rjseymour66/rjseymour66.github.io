@@ -1,7 +1,7 @@
 +++
 title = 'Spanning tree'
 date = '2026-11-27T21:55:34-05:00'
-weight = 30
+weight = 60
 draft = false
 +++
 

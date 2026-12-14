@@ -1,7 +1,7 @@
 +++
 title = 'IPv6'
 date = '2026-11-27T21:55:34-05:00'
-weight = 90
+weight = 130
 draft = false
 +++
 
